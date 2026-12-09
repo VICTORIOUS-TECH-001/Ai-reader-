@@ -1,0 +1,99 @@
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+@layer base {
+  :root {
+    color-scheme: dark;
+  }
+  html,
+  body,
+  #root {
+    height: 100%;
+  }
+  body {
+    margin: 0;
+    background: #05060a;
+    color: #e7e9f0;
+    font-family: Inter, system-ui, "Segoe UI", Roboto, sans-serif;
+    -webkit-font-smoothing: antialiased;
+    overscroll-behavior: none;
+  }
+  *:focus-visible {
+    outline: 2px solid #ff6a1a;
+    outline-offset: 2px;
+  }
+  ::-webkit-scrollbar {
+    width: 10px;
+    height: 10px;
+  }
+  ::-webkit-scrollbar-thumb {
+    background: #2a3047;
+    border-radius: 8px;
+  }
+  ::-webkit-scrollbar-thumb:hover {
+    background: #3a425f;
+  }
+}
+
+@layer components {
+  .bg-ai {
+    background:
+      radial-gradient(circle at 18% 8%, rgba(255, 106, 26, 0.12), transparent 42%),
+      radial-gradient(circle at 84% 92%, rgba(120, 90, 255, 0.1), transparent 46%),
+      linear-gradient(180deg, #05060a, #0a0c14);
+  }
+  .panel {
+    @apply bg-counsel-panel/80 border border-counsel-line rounded-xl backdrop-blur;
+  }
+  .card {
+    @apply bg-counsel-slate/70 border border-counsel-line rounded-xl;
+  }
+  .btn {
+    @apply inline-flex items-center justify-center gap-2 rounded-lg px-3 py-2 text-sm font-medium
+      bg-counsel-slate text-counsel-mist border border-counsel-line transition
+      hover:bg-counsel-panel hover:border-counsel-ember/50 disabled:opacity-40 disabled:cursor-not-allowed;
+  }
+  .btn-primary {
+    @apply bg-counsel-ember text-black border-transparent hover:bg-counsel-flame;
+  }
+  .btn-ghost {
+    @apply bg-transparent border-transparent hover:bg-counsel-slate/60;
+  }
+  .input {
+    @apply w-full rounded-lg bg-counsel-ink border border-counsel-line px-3 py-2 text-sm
+      text-counsel-mist placeholder:text-counsel-muted focus:border-counsel-ember/60 outline-none;
+  }
+  .label {
+    @apply text-xs uppercase tracking-wide text-counsel-muted font-semibold;
+  }
+  .nav-item {
+    @apply flex items-center gap-3 rounded-lg px-3 py-2 text-sm text-counsel-ash
+      hover:bg-counsel-slate/60 transition cursor-pointer select-none;
+  }
+  .nav-item.active {
+    @apply bg-counsel-ember/15 text-counsel-mist border border-counsel-ember/40;
+  }
+  .chip {
+    @apply inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-xs
+      bg-counsel-slate text-counsel-ash border border-counsel-line;
+  }
+  .ember-glow {
+    box-shadow: 0 0 0 1px rgba(255, 106, 26, 0.35), 0 8px 30px -8px rgba(255, 106, 26, 0.4);
+  }
+  .reader-prose {
+    font-family: Charter, Georgia, Cambria, serif;
+    line-height: 1.7;
+    color: #d7dbe8;
+  }
+  .highlight-word {
+    @apply bg-counsel-ember/30 rounded px-0.5 text-counsel-spark;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  * {
+    animation-duration: 0.001ms !important;
+    transition-duration: 0.001ms !important;
+  }
+}
