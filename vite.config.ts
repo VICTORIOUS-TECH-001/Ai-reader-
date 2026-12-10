@@ -15,6 +15,12 @@ export default defineConfig({
   build: {
     target: "es2021",
     chunkSizeWarningLimit: 4000,
+    rollupOptions: {
+      input: {
+        main: path.resolve(__dirname, "index.html"),
+        admin: path.resolve(__dirname, "admin.html"),
+      },
+    },
   },
   server: {
     host: "0.0.0.0",

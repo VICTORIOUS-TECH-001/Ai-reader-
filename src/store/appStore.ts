@@ -1,6 +1,14 @@
 import { useEffect, useState } from "react";
 import { create } from "zustand";
-import { getPreferences, setPreferences } from "@/lib/db/localStore";
+import {
+  getPreferences,
+  setPreferences,
+  updateDocumentLibraryFields,
+  softDeleteDocument,
+  restoreDocument,
+  addToCollection as addDocToCollection,
+  removeFromCollection as removeDocFromCollection,
+} from "@/lib/db/localStore";
 import { session } from "@/lib/docSession";
 import { audioEngine, type PlayerSnapshot } from "@/lib/tts/engine";
 import type { TTSMode } from "@/lib/tts/types";
@@ -39,6 +47,13 @@ interface AppStore {
   updatePreferences: (patch: Partial<UserPreferences>) => Promise<void>;
   openDocument: (id: string) => Promise<void>;
   readAloud: (doc: StoredDocument, options?: { fromPage?: number; mode?: TTSMode; voiceId?: string }) => Promise<void>;
+  toggleFavorite: (doc: StoredDocument) => Promise<void>;
+  toggleToRead: (doc: StoredDocument) => Promise<void>;
+  toggleHaveRead: (doc: StoredDocument) => Promise<void>;
+  removeDocument: (doc: StoredDocument) => Promise<void>;
+  restoreDocument: (doc: StoredDocument) => Promise<void>;
+  addToCollection: (doc: StoredDocument, collectionId: string) => Promise<void>;
+  removeFromCollection: (doc: StoredDocument, collectionId: string) => Promise<void>;
   notify: (message: string, tone?: Toast["tone"], action?: Toast["action"]) => void;
   dismissToast: (id: string) => void;
 }
@@ -119,6 +134,38 @@ export const useApp = create<AppStore>((set, get) => ({
     setTimeout(() => get().dismissToast(id), action ? 10_000 : 5_500);
   },
   dismissToast: (id) => set({ toasts: get().toasts.filter((toast) => toast.id !== id) }),
+
+  toggleFavorite: async (doc) => {
+    await updateDocumentLibraryFields(doc, { favorites: !doc.favorites });
+  },
+
+  toggleToRead: async (doc) => {
+    await updateDocumentLibraryFields(doc, { toRead: !doc.toRead });
+  },
+
+  toggleHaveRead: async (doc) => {
+    await updateDocumentLibraryFields(doc, { haveRead: !doc.haveRead });
+  },
+
+  removeDocument: async (doc) => {
+    if (doc.deletedAt) {
+      await restoreDocument(doc.id);
+    } else {
+      await softDeleteDocument(doc.id);
+    }
+  },
+
+  restoreDocument: async (doc) => {
+    await restoreDocument(doc.id);
+  },
+
+  addToCollection: async (doc, collectionId) => {
+    await addDocToCollection(collectionId, doc.id);
+  },
+
+  removeFromCollection: async (doc, collectionId) => {
+    await removeDocFromCollection(collectionId, doc.id);
+  },
 }));
 
 function getPreferencesDefault(): UserPreferences {
@@ -126,6 +173,12 @@ function getPreferencesDefault(): UserPreferences {
     id: "default",
     theme: "dark",
     readerTheme: "dark",
+    readerColorMode: "night",
+    textDirection: "ltr",
+    twoPageLandscape: false,
+    singleColumn: false,
+    pageScaling: "fit",
+    pageScaleCustom: 1,
     fontSize: 18,
     lineHeight: 1.7,
     fontFamily: "serif",
@@ -134,7 +187,7 @@ function getPreferencesDefault(): UserPreferences {
     ttsSpeed: 1,
     ttsVoice: "",
     strictDocumentOnly: true,
-    aiMode: "server",
+    aiMode: "rag",
     ttsMode: "browser",
     autoSync: false,
     reduceMotion: false,

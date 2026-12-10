@@ -52,7 +52,7 @@ export async function loadPDF(data: ArrayBuffer, password?: string): Promise<PDF
     }
     page.cleanup();
   }
-  let outline: PDFLoadResult["outline"] = [];
+  let outline: PDFLoadResult["outline"];
   try {
     const raw = await pdf.getOutline();
     const walk = async (items: typeof raw, level = 0): Promise<PDFLoadResult["outline"]> => {

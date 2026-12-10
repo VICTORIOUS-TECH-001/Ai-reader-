@@ -1,8 +1,10 @@
 # Copy to `.dev.vars` for `wrangler dev`. Never commit real values.
 DATABASE_URL=postgresql://user:password@ep-example-pooler.region.aws.neon.tech/neondb?sslmode=require
 SYNC_TOKEN=replace-with-a-local-test-token
+ADMIN_TOKEN=replace-with-a-different-local-admin-token
+RAG_CONFIG_KEY=replace-with-a-local-rag-encryption-key
 ALLOWED_ORIGIN=http://localhost:5173
-AI_PROVIDER=local
+AI_PROVIDER=rag
 GLM_API_KEY=
 GLM_BASE_URL=https://api.z.ai/api/paas/v4
 GLM_MODEL=glm-4.5-flash

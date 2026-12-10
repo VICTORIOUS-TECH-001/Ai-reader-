@@ -197,9 +197,9 @@ export function SettingsView() {
 
         <Card className="space-y-4">
           <h2 className="font-semibold">AI & narration</h2>
-          <label className="block space-y-1"><span className="label">AI provider</span><select className="input" value={preferences.aiMode} onChange={(event) => void updatePreferences({ aiMode: event.target.value as UserPreferences["aiMode"] })}><option value="server">Server proxy (GLM / OpenAI-compatible)</option><option value="ollama">Ollama on this device</option><option value="local">Local extractive tools only</option></select></label>
+          <label className="block space-y-1"><span className="label">AI provider</span><select className="input" value={preferences.aiMode} onChange={(event) => void updatePreferences({ aiMode: event.target.value as UserPreferences["aiMode"] })}><option value="rag">Neon RAG · external providers</option><option value="server">Legacy server proxy (env keys)</option><option value="ollama">Ollama on this device</option><option value="local">Local extractive tools only (offline)</option></select></label>
           <label className="flex items-center gap-2 text-sm"><input type="checkbox" checked={preferences.strictDocumentOnly} onChange={(event) => void updatePreferences({ strictDocumentOnly: event.target.checked })} /> Strict document-only mode</label>
-          <p className="text-xs" style={{ color: "var(--muted)" }}>Provider keys live in Worker environment secrets. Without a provider, grounded local tools work offline.</p>
+          <p className="text-xs" style={{ color: "var(--muted)" }}>Neon RAG uses provider keys entered in the separate Admin Studio; they are encrypted in Neon and never shipped to the browser. Local extractive tools remain available offline.</p>
           <label className="block space-y-1"><span className="label">Narration provider</span><select className="input" value={preferences.ttsMode} onChange={(event) => void updatePreferences({ ttsMode: event.target.value as UserPreferences["ttsMode"] })}><option value="browser">Browser speech · offline</option><option value="server">Self-hosted TTS · Kokoro-ready</option></select></label>
           <label className="block space-y-1"><span className="label">Voice</span><select className="input" value={preferences.ttsVoice} onChange={(event) => void updatePreferences({ ttsVoice: event.target.value })}><option value="">System default</option>{voices.map((voice) => <option key={voice.id} value={voice.id}>{voice.name}</option>)}</select></label>
           <RangeSetting label="Narration speed" min={0.5} max={2} step={0.05} value={preferences.ttsSpeed} suffix="×" onChange={(ttsSpeed) => void updatePreferences({ ttsSpeed })} />
@@ -211,9 +211,10 @@ export function SettingsView() {
       <section className="grid gap-4 lg:grid-cols-2">
         <Card className="space-y-3">
           <div className="flex items-center gap-2"><HeartPulse size={18} className="text-counsel-glow" /><h2 className="font-semibold">Optional metadata sync</h2></div>
-          <p className="text-xs" style={{ color: "var(--muted)" }}>Neon receives owner-scoped metadata, progress and note text only if you configure the Worker. PDFs, audio and chat remain local.</p>
+          <p className="text-xs" style={{ color: "var(--muted)" }}>Neon stores owner-scoped metadata, RAG chunk text/embeddings/citations, encrypted provider keys and admin settings. Original file bytes, audio and full chat history remain local.</p>
           <div className="flex flex-wrap gap-2">
             <Button onClick={() => void checkHealth()} disabled={busy}><RefreshCw size={14} /> Check API</Button>
+            <Button onClick={() => window.open("/admin.html", "_blank", "noopener,noreferrer")}><ShieldCheck size={14} /> Admin Studio</Button>
             <Button variant="primary" onClick={() => setConnectOpen(true)} disabled={busy}>Connect sync session</Button>
             <Button onClick={() => void syncMetadata()} disabled={busy}>Push metadata</Button>
             <Button onClick={() => void pullMetadata()} disabled={busy}>Pull metadata</Button>
@@ -229,6 +230,9 @@ export function SettingsView() {
                   <span>Sync session</span><Badge tone={health.authenticated ? "good" : "warn"}>{health.authenticated ? "connected" : "not connected"}</Badge>
                   <span>Neon database</span><Badge tone={health.database ? "good" : "warn"}>{health.database ? "configured" : "not configured"}</Badge>
                   <span>Server AI</span><Badge tone={health.ai ? "good" : "warn"}>{health.ai ? health.aiProvider : "not configured"}</Badge>
+                  <span>Neon RAG</span><Badge tone={health.rag ? "good" : "warn"}>{health.rag ? "configured" : "not configured"}</Badge>
+                  <span>Admin Studio</span><Badge tone={health.admin ? "good" : "warn"}>{health.admin ? "/admin.html" : "ADMIN_TOKEN missing"}</Badge>
+                  <span>Config key</span><Badge tone={health.ragConfigKey === "configured" ? "good" : "warn"}>{health.ragConfigKey === "configured" ? "RAG_CONFIG_KEY" : "ADMIN_TOKEN fallback"}</Badge>
                   <span>Self-hosted TTS</span><Badge tone={health.tts ? "good" : "warn"}>{health.tts ? "configured" : "not configured"}</Badge>
                 </div>
               ) : <span>Worker API unavailable. Run <code>npm run worker:dev</code> or deploy with <code>npm run worker:deploy</code>.</span>}

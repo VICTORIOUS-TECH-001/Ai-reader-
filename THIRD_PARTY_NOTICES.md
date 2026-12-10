@@ -20,7 +20,7 @@ This notice covers direct dependencies, studied reference projects, and optional
 
 ## Development dependencies
 
-`@cloudflare/workers-types` 4.20241112.0 (MIT OR Apache-2.0), `@eslint/js` 9.13.0 (MIT), `@testing-library/jest-dom` 6.6.3 (MIT), `@testing-library/react` 16.0.1 (MIT), `@types/node` 22.20.7 (MIT), `@types/react` 18.3.32 (MIT), `@types/react-dom` 18.3.7 (MIT), `@vitejs/plugin-react` 4.7.0 (MIT), `autoprefixer` 10.7.1 (MIT), `eslint` 9.13.0 (MIT), `fake-indexeddb` 6.0.0 (Apache-2.0), `globals` 15.11.0 (MIT), `jsdom` 25.0.1 (MIT), `postcss` 8.5.34 (MIT), `tailwindcss` 3.4.19 (MIT), `typescript` 5.9.3 (Apache-2.0), `typescript-eslint` 8.11.0 (MIT), `vite` 5.4.21 (MIT), `vitest` 2.1.9 (MIT), `wrangler` 4.172.1 (MIT OR Apache-2.0).
+`@cloudflare/workers-types` 4.20241112.0 (MIT OR Apache-2.0), `@eslint/js` 10.0.1 (MIT), `@testing-library/jest-dom` 6.6.3 (MIT), `@testing-library/react` 16.0.1 (MIT), `@types/node` 22.20.7 (MIT), `@types/react` 18.3.32 (MIT), `@types/react-dom` 18.3.7 (MIT), `@vitejs/plugin-react` 4.7.0 (MIT), `autoprefixer` 10.7.1 (MIT), `eslint` 10.16.0 (MIT), `fake-indexeddb` 6.0.0 (Apache-2.0), `globals` 15.11.0 (MIT), `jsdom` 28.1.0 (MIT), `postcss` 8.5.34 (MIT), `tailwindcss` 3.4.19 (MIT), `typescript` 5.9.3 (Apache-2.0), `typescript-eslint` 8.75.0 (MIT), `vite` 7.3.8 (MIT), `vitest` 5.1.2 (MIT), `wrangler` 4.172.1 (MIT OR Apache-2.0).
 
 Versions reflect `npm ci` in this workspace on 2026-12-09; `package-lock.json` is authoritative.
 
@@ -38,7 +38,8 @@ Versions reflect `npm ci` in this workspace on 2026-12-09; `package-lock.json` i
 - No large model is bundled or automatically downloaded.
 - Browser SpeechSynthesis uses voices supplied by the user's browser/OS; their terms are governed by that browser/OS.
 - Kokoro-ready TTS requires a user-operated `TTS_ENDPOINT`. Kokoro model weights/terms are not verified or bundled here; review the selected model's licence before deployment.
-- GLM / OpenAI-compatible endpoints are user-configured paid or hosted services. Keys remain in Worker secrets.
+- GLM / OpenAI-compatible legacy endpoints are user-configured paid or hosted services; their keys remain in Worker secrets.
+- Neon RAG supports operator-configured OpenAI-compatible, Anthropic and Gemini APIs. Keys are entered in `/admin.html`, encrypted with WebCrypto AES-GCM, and stored in Neon; no provider SDK is bundled. Each provider's terms, model licence and data-processing policy remain the operator's responsibility.
 - Ollama models are user-installed; each model's own licence applies.
 - Dictionary definitions come from `dictionaryapi.dev`; Crossref and OpenAlex are optional research lookups. External records are clearly separated from document evidence.
 

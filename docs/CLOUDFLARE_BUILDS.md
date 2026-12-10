@@ -56,7 +56,7 @@ So the message can mean any of the following, not only a typo in `name`:
    - Production deploy command: `npx wrangler deploy` (or `npm run worker:deploy`).
    - Non-production/preview deploy command: `npx wrangler preview` (or `npm run worker:preview`). Do not substitute `npx wrangler versions upload` unless you intentionally want Version URLs instead of branch Previews.
    - Node version: `22` or `24`; `.nvmrc` pins `22`.
-5. Set Worker secrets with `wrangler secret put NAME` (`SYNC_TOKEN`, optionally `DATABASE_URL`, provider keys, `TTS_API_KEY`). Set `ALLOWED_ORIGIN` to the exact production origin. Never put secrets in `VITE_*` variables.
+5. Set Worker secrets with `wrangler secret put NAME` (`DATABASE_URL`, `SYNC_TOKEN`, `ADMIN_TOKEN`, `RAG_CONFIG_KEY`, `ALLOWED_ORIGIN`, `TTS_API_KEY`). External RAG provider API keys are **not** Worker secrets: enter them in `/admin.html` where they are encrypted in Neon. Never put secrets in `VITE_*` variables.
 6. Retry the build. If it still fails with the same tag-mismatch message after a clean reconnect, inspect the full Wrangler log with `WRANGLER_LOG=debug` and verify the account ID; only then consider `npm run worker:deploy:ci` as a temporary bypass.
 
 ## Verification performed locally
@@ -64,14 +64,15 @@ So the message can mean any of the following, not only a typo in `name`:
 ```text
 npm run lint                         EXIT 0
 npm run typecheck                    EXIT 0
-npm test -- --reporter=basic         12/12 passed
-npm run build                        EXIT 0, 1638 modules
+npm test                             26/26 passed
+npm run build                        EXIT 0, 1641 modules, dist/index.html + dist/admin.html
 npx wrangler deploy --dry-run \
-  --outdir /tmp/fc-wrangler-dry-run  EXIT 0, 18 static assets read
+  --outdir /tmp/fc-wrangler-dry-run  EXIT 0, Wrangler 4.172.1, 22 static assets read
 npm audit --omit=dev                 0 vulnerabilities
+npm audit                            0 vulnerabilities
 ```
 
-The dry run confirms that Wrangler 4 parses the config and bundles the Worker plus `dist/` assets. It does **not** authenticate to Cloudflare, call the Workers API, or prove that the dashboard's `WRANGLER_CI_MATCH_TAG` is current.
+The dry run confirms that Wrangler 4 parses the config, bundles `worker/index.ts` + `worker/rag.ts`, and reads both reader and Admin Studio `dist/` assets. The current `[vars]` default is `AI_PROVIDER = "rag"`. It does **not** authenticate to Cloudflare, call the Workers API, or prove that the dashboard's `WRANGLER_CI_MATCH_TAG` is current. See [RAG_ADMIN_STUDIO.md](RAG_ADMIN_STUDIO.md) for the Neon RAG setup that must accompany this deployment.
 
 ## References
 

@@ -38,9 +38,11 @@ Version 1 baseline backups are not claimed to be compatible; export a version 2 
 
 ## 4. Neon SQL
 
-`db/migrations/0001_init.sql` creates owner-scoped tables: `documents`, `reading_progress`, `bookmarks`, `annotations`, `vocabulary_entries`, `audiobooks`, `audio_chapters`, `audio_chunks`, `study_notes`, `flashcards`, `quizzes`, `quiz_attempts`, `ai_conversations`, `reading_sessions`, `user_preferences`.
+`db/migrations/0001_init.sql` creates owner-scoped metadata tables: `documents`, `reading_progress`, `bookmarks`, `annotations`, `vocabulary_entries`, `audiobooks`, `audio_chapters`, `audio_chunks`, `study_notes`, `flashcards`, `quizzes`, `quiz_attempts`, `ai_conversations`, `reading_sessions`, `user_preferences`.
 
-Apply with `npm run db:init`. Statements are split and sent through parameterized Neon HTTP `sql.query`; no client-supplied SQL is executed. Future migrations should be new numbered files and should use `ALTER TABLE ... ADD COLUMN IF NOT EXISTS` / additive tables.
+`db/migrations/0002_rag_admin.sql` adds the `vector` extension and `admin_settings`, `admin_provider_configs`, `admin_audit_log`, `rag_documents`, `rag_chunks`, `rag_query_log`. RAG chunk text/embeddings/citations, encrypted provider keys, admin settings and audit/query metadata are stored in Neon; original file bytes, full chat history, annotations and audio remain local.
+
+Apply with `npm run db:init`; the runner executes every `db/migrations/*.sql` file in filename order. Statements are split and sent through parameterized Neon HTTP `sql.query`; no client-supplied SQL is executed. Future migrations should be new numbered files and should use `ALTER TABLE ... ADD COLUMN IF NOT EXISTS` / additive tables.
 
 ## 5. Migrating from `aipdfreader`
 
@@ -64,7 +66,8 @@ The old Next.js app has a different auth and sync model. Safe path:
 1. `npm run lint && npm run typecheck && npm test && npm run build`.
 2. Export a local backup from a representative browser.
 3. Verify Dexie upgrade with a v1 baseline database.
-4. Apply Neon migration in a staging branch database.
-5. Deploy Worker first, then Pages; check `/api/health`.
-6. Connect one sync session, push one document/progress/note, pull on a second browser.
-7. Verify browser speech, local AI fallback, RSVP and FSRS with the Worker disabled.
+4. Apply both Neon migrations in a staging branch database; confirm the `vector` extension is enabled.
+5. Deploy Worker first, then static assets; check `/api/health` for `rag`, `admin` and `ragConfigKey`.
+6. Open `/admin.html`, unlock with `ADMIN_TOKEN`, add provider keys and edit the inner system prompt.
+7. Connect one sync session, index one document for AI, run one grounded query, then push/pull metadata on a second browser.
+8. Verify browser speech, offline extractive AI, RSVP and FSRS with the Worker disabled.

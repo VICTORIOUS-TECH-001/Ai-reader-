@@ -13,6 +13,10 @@ export interface SyncHealth {
   aiProvider: string;
   tts: boolean;
   time: number;
+  admin?: boolean;
+  rag?: boolean;
+  ragConfigKey?: string;
+  adminStudio?: string;
 }
 
 export interface SyncResult {
@@ -126,4 +130,4 @@ export async function pushNotes(notes: StudyNote[]): Promise<SyncResult> {
   }
 }
 
-export const neonSchemaSql = "See db/migrations/0001_init.sql";
+export const neonSchemaSql = "See db/migrations/0001_init.sql and db/migrations/0002_rag_admin.sql";

@@ -9,11 +9,17 @@
 - **PDF annotations are selection-rectangle overlays.** They are not embedded into the PDF file and can drift if the page is re-rendered at a different scale; quote, page and anchor context are stored.
 - **No M4B/chapter audio encoding.** `AudioManifest`/`AudioChapter` model the data, but export is WAV-in-ZIP when real PCM exists.
 - **Research Desk does not verify legal citations.** Crossref/OpenAlex records are external candidates; DOI/BibTeX parsing is minimal. Export and source cards preserve snippets rather than inventing metadata.
-- **Neon is metadata-only.** Pulled documents without local binaries are placeholders. No cloud file/chat/audio sync.
+- **Neon is no longer metadata-only for AI.** The user changed the requirement: Neon now stores RAG chunk text, embeddings, citations, encrypted provider keys, admin settings, and audit/query metadata. Original file bytes, full chat history, annotations and audio still remain local; pulled documents without local binaries are placeholders.
 - **Session cookies are same-site oriented.** Deploy the Worker behind `/api/*` on the Pages domain. Cross-site `workers.dev` cookie auth is not reliable; CLI bearer tokens are supported.
 - **Cloudflare Workers Builds is operator-configured.** A stale `WRANGLER_CI_MATCH_TAG` after a Worker rename/recreate can fail deployment with a misleading name-mismatch error. See [CLOUDFLARE_BUILDS.md](CLOUDFLARE_BUILDS.md); the dashboard Git connection must be reconciled there.
 - **Rate limiting is in-memory per Worker isolate.** Use Cloudflare WAF/rate limiting for production-scale abuse protection.
 - **No browser E2E suite yet.** Tests cover core primitives, import/session/duplicate handling, local AI, WAV header and a jsdom shell render. CI runs lint, typecheck, tests and build.
 - **No OPFS implementation yet.** Large binaries use IndexedDB `ArrayBuffer` records, not `window.localStorage`. OPFS remains a future storage backend.
 - **PWA caches app shell only.** It does not cache external API responses or guarantee offline access to newly imported files that exceed browser quota.
+- **RAG uses exact pgvector cosine search, not an ANN index.** `rag_chunks.embedding` is a bare `vector` column so different provider dimensions can coexist; add a fixed-dimension column/index for large corpora.
+- **No live paid-provider call or Neon production write was exercised.** Provider adapters, encryption, prompts, chunking and Admin Studio render are unit-tested; SQL and Worker routes are type-checked and dry-run built.
+- **Anthropic cannot generate embeddings.** Configure an OpenAI-compatible or Gemini embedding provider for indexing.
+- **Changing embedding model/dimension requires re-indexing.** Queries filter by `embedding_dimensions` to avoid pgvector dimension errors.
+- **Shared corpus is visible to all authenticated readers.** Do not publish private material there.
+- **Provider keys depend on `RAG_CONFIG_KEY`.** If only `ADMIN_TOKEN` is set, rotating it makes stored keys unreadable.
 - **No fabricated screenshots, deployments, uptime or performance claims.** Feature status is maintained in `docs/FEATURE_INVENTORY.md`.

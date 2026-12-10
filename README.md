@@ -6,7 +6,7 @@ A local-first, professional reading environment for PDF, EPUB, TXT, Markdown and
 **Brand:** supplied Fire Counsel logo, dark AI background, and orange accents (`#FB5A17`, `#FF9E2F`, `#FFD262`).  
 **Design principle:** a professional reader first, a learning platform second, and an AI assistant third.
 
-> No API keys, Neon URLs, PDFs, chat histories, notes or audio binaries are shipped in the browser bundle. Documents and chat history stay in IndexedDB on this device. Neon, if enabled, stores owner-scoped metadata only.
+> No API keys, Neon URLs, original file bytes, full chat histories, annotations or audio binaries are shipped in the browser bundle. Original documents and chat history stay in IndexedDB on this device. Neon, if enabled, stores owner-scoped metadata, RAG chunk text/embeddings/citations, encrypted provider keys, and admin settings/audit metadata.
 
 ## Quick start
 
@@ -27,7 +27,7 @@ npm run build
 npm run preview
 ```
 
-For optional metadata sync and server AI/TTS, see [docs/SETUP_DEPLOYMENT.md](docs/SETUP_DEPLOYMENT.md). For Cloudflare Workers Builds errors such as the Wrangler name/tag mismatch, see [docs/CLOUDFLARE_BUILDS.md](docs/CLOUDFLARE_BUILDS.md).
+For optional metadata sync, Neon RAG and server AI/TTS, see [docs/SETUP_DEPLOYMENT.md](docs/SETUP_DEPLOYMENT.md) and [docs/RAG_ADMIN_STUDIO.md](docs/RAG_ADMIN_STUDIO.md). The separate administration entry is [`/admin.html`](admin.html). For Cloudflare Workers Builds errors such as the Wrangler name/tag mismatch, see [docs/CLOUDFLARE_BUILDS.md](docs/CLOUDFLARE_BUILDS.md).
 
 ## What works
 
@@ -37,7 +37,8 @@ For optional metadata sync and server AI/TTS, see [docs/SETUP_DEPLOYMENT.md](doc
 | Readers | Working | PDF.js canvas + selectable `TextLayer`; EPUB spine chapters, DOCX paragraphs, TXT/MD text; search, TOC, bookmarks, highlights, notes, themes, responsive layout. |
 | Listen Vault | Working | Browser read-aloud works offline; chunk jobs persist text hashes, retry counts, cached audio, cursor and manifest. WAV export only when a capture-capable server TTS provider produced PCM. |
 | Fast Reader | Working | ORP highlighting, WPM control, punctuation pauses, seek, keyboard controls, local session history. |
-| Grounded AI | Working | Strict document-only mode, stable `[sN]` citation mapping, deterministic local extractive fallback; GLM/OpenAI-compatible/Ollama adapters behind server settings. |
+| Grounded AI | Working | Strict document-only mode, stable `[sN]` citations, deterministic offline extractive tools, and Neon RAG via admin-configured external providers. |
+| Neon RAG + Admin Studio | Partial | OpenAI-compatible / Anthropic / Gemini adapters, pgvector retrieval, encrypted provider keys, separate `/admin.html`, system prompt, shared corpus and site-data controls. No live paid-provider call was exercised. |
 | Study | Working | Smart Notes, flashcards, quizzes, quiz attempts, vocabulary, and offline ts-fsrs reviews. |
 | Research Desk | Working | Local source cards, Crossref/OpenAlex lookup, DOI/BibTeX/URL import, bibliography export. |
 | Settings/backup | Working | Preferences, storage estimate, full JSON/ZIP backup/restore, optional metadata sync, feature status, license notes. |
@@ -55,11 +56,13 @@ Known limitations: [docs/KNOWN_LIMITATIONS.md](docs/KNOWN_LIMITATIONS.md).
 - `src/lib/importDoc.ts` — typed import with ZIP path validation, size budgets, DOMPurify sanitization, SHA-256 deduplication.
 - `src/lib/pdf/` — typed PDF.js loader/renderer, text layer, search helper.
 - `src/lib/ai/` — provider-neutral adapters, local extractive study tools, citation-safe manager.
+- `src/lib/rag/` — shared RAG types, AES-GCM key encryption, chunking, prompt building, provider adapters and browser client.
+- `src/admin/`, `admin.html` — separate Admin Studio HTML entry built by Vite.
 - `src/lib/tts/` — browser SpeechSynthesis and Kokoro-ready server provider, resumable job engine.
-- `worker/index.ts` — Cloudflare Worker: health, signed session, grounded AI proxy, TTS proxy, Neon metadata sync. `wrangler.toml` also serves `dist/` as static assets and routes `/api/*` to this Worker.
-- `db/migrations/0001_init.sql` — owner-scoped Neon metadata schema.
+- `worker/index.ts`, `worker/rag.ts` — Cloudflare Worker: health, signed sessions, legacy AI/TTS, Neon metadata sync, RAG and admin APIs. `wrangler.toml` also serves `dist/` as static assets and routes `/api/*` to this Worker.
+- `db/migrations/0001_init.sql`, `db/migrations/0002_rag_admin.sql` — owner-scoped Neon metadata and pgvector RAG/admin schema.
 
-More: [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md), [docs/DATA_FLOW.md](docs/DATA_FLOW.md), [docs/API_COMPATIBILITY.md](docs/API_COMPATIBILITY.md), [docs/MIGRATION_PLAN.md](docs/MIGRATION_PLAN.md), [docs/CLOUDFLARE_BUILDS.md](docs/CLOUDFLARE_BUILDS.md), [docs/CHANGED_FILES.md](docs/CHANGED_FILES.md), [docs/REVIEW_IMPLEMENTATION.md](docs/REVIEW_IMPLEMENTATION.md).
+More: [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md), [docs/DATA_FLOW.md](docs/DATA_FLOW.md), [docs/API_COMPATIBILITY.md](docs/API_COMPATIBILITY.md), [docs/RAG_ADMIN_STUDIO.md](docs/RAG_ADMIN_STUDIO.md), [docs/MIGRATION_PLAN.md](docs/MIGRATION_PLAN.md), [docs/CLOUDFLARE_BUILDS.md](docs/CLOUDFLARE_BUILDS.md), [docs/CHANGED_FILES.md](docs/CHANGED_FILES.md), [docs/REVIEW_IMPLEMENTATION.md](docs/REVIEW_IMPLEMENTATION.md).
 
 ## Privacy and data ownership
 
@@ -68,18 +71,19 @@ More: [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md), [docs/DATA_FLOW.md](docs/DAT
 | Original PDF/EPUB/DOCX/TXT/MD bytes | IndexedDB `binaryAssets` (as `ArrayBuffer`), never `window.localStorage`. |
 | Extracted text, progress, annotations, bookmarks, notes, chat, vocabulary, flashcards, quizzes, audio jobs | IndexedDB. |
 | Generated PCM/WAV chunks | IndexedDB; never uploaded. |
-| Optional sync | Owner-scoped document metadata, reading progress and note text only, through the Worker. |
-| Never in browser bundle | `DATABASE_URL`, `SYNC_TOKEN`, `GLM_API_KEY`, `OPENAI_COMPATIBLE_API_KEY`, `TTS_API_KEY`, provider secrets. |
+| Optional sync / RAG | Owner-scoped metadata, RAG chunk text, embeddings, citations, encrypted provider keys, admin settings, audit and query metadata, through the Worker. |
+| Never in browser bundle | `DATABASE_URL`, `SYNC_TOKEN`, `ADMIN_TOKEN`, `RAG_CONFIG_KEY`, `GLM_API_KEY`, `OPENAI_COMPATIBLE_API_KEY`, `TTS_API_KEY`, provider secrets. |
+| Admin Studio | Separate `/admin.html`; `ADMIN_TOKEN` is exchanged for an HttpOnly cookie scoped to `/api/admin`. Provider keys are encrypted in Neon and never returned to the browser. |
 
-The runtime sync token is entered once in Settings, exchanged for a signed HttpOnly cookie, and is not saved by the app.
+The runtime sync token is entered once in Settings, exchanged for a signed HttpOnly cookie, and is not saved by the app. The admin token is entered only in the separate Admin Studio and is likewise never stored in browser storage.
 
 ## Environment
 
-Copy `.env.example` and `worker/.dev.vars.example`. Only non-secret `VITE_*` values belong in client env. Server values belong in Worker secrets / `.dev.vars`. Never commit real credentials.
+Copy `.env.example` and `worker/.dev.vars.example`. Only non-secret `VITE_*` values belong in client env. Server values belong in Worker secrets / `.dev.vars`. For Neon RAG set `DATABASE_URL`, `SYNC_TOKEN`, `ADMIN_TOKEN` and `RAG_CONFIG_KEY`, then run `npm run db:init`. Provider API keys are entered in `/admin.html`, not in env files. Never commit real credentials.
 
 ## Verification
 
-Actual local results are recorded in [docs/VERIFICATION.md](docs/VERIFICATION.md), including a Wrangler 4 `deploy --dry-run` that parses the config and reads `dist/` assets. No screenshots, production deployment, uptime or performance claims are fabricated. `npm audit --omit=dev` currently reports zero production vulnerabilities after the DOMPurify upgrade; see [docs/DEPENDENCY_AUDIT.md](docs/DEPENDENCY_AUDIT.md).
+Actual local results are recorded in [docs/VERIFICATION.md](docs/VERIFICATION.md), including 26 tests, a Wrangler 4 `deploy --dry-run`, a clean `npm ci` with no deprecation warnings, and a clean full dependency audit. RAG provider adapters are unit-tested with mocked `fetch`; no live paid-provider call, Neon production write, production deployment, uptime or performance claim is fabricated. See [docs/RAG_ADMIN_STUDIO.md](docs/RAG_ADMIN_STUDIO.md) and [docs/DEPENDENCY_AUDIT.md](docs/DEPENDENCY_AUDIT.md).
 
 ## Third-party and reference projects
 

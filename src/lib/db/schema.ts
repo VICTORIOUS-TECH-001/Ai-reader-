@@ -5,6 +5,8 @@ import type {
   AudioChunk,
   Audiobook,
   Bookmark,
+  Collection,
+  CollectionMembership,
   Flashcard,
   Quiz,
   QuizAttempt,
@@ -35,6 +37,8 @@ export class ReaderDatabase extends Dexie {
   flashcards!: EntityTable<Flashcard, "id">;
   quizzes!: EntityTable<Quiz, "id">;
   quizAttempts!: EntityTable<QuizAttempt, "id">;
+  collections!: EntityTable<Collection, "id">;
+  collectionMemberships!: Dexie.Table<CollectionMembership, ["collectionId", "documentId"]>;
   conversations!: EntityTable<AIConversation, "id">;
   vocabulary!: EntityTable<VocabularyEntry, "id">;
   audiobooks!: EntityTable<Audiobook, "id">;
@@ -88,11 +92,13 @@ export class ReaderDatabase extends Dexie {
         audioChunks: "id, ownerId, audiobookId, chunkIndex, status, textHash, settingsHash",
         readingSessions: "id, ownerId, documentId, mode, startedAt",
         vocabulary: "id, ownerId, word, language, nextReviewAt, createdAt",
-        quizzes: "id, ownerId, documentId, createdAt",
-        quizAttempts: "id, ownerId, quizId, createdAt",
-        conversations: "id, ownerId, documentId, createdAt, updatedAt",
-        preferences: "id, ownerId",
-        meta: "key, updatedAt",
+      quizzes: "id, ownerId, documentId, createdAt",
+      quizAttempts: "id, ownerId, quizId, createdAt",
+      conversations: "id, ownerId, documentId, createdAt, updatedAt",
+      collections: "id",
+      collectionMemberships: "collectionId, documentId, addedAt",
+      preferences: "id, ownerId",
+      meta: "key, updatedAt",
       })
       .upgrade(async (tx) => {
         const owner = ownerId();

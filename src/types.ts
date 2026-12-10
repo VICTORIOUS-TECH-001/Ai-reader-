@@ -16,6 +16,8 @@ export type View =
 export type DocumentFormat = "pdf" | "epub" | "txt" | "md" | "docx";
 export type ReaderTheme = "dark" | "light" | "sepia" | "contrast";
 export type AccessibleTheme = ReaderTheme;
+export type ReaderColorMode = "day" | "night" | "sepia" | "twilight" | "console";
+export type TextDirection = "ltr" | "rtl";
 export type AnnotationType = "highlight" | "underline" | "strikethrough" | "note" | "bookmark";
 export type DocumentStatus = "ready" | "processing" | "error" | "missing";
 export type BookFormat = DocumentFormat | "mobi" | "cbz" | "fb2" | "html";
@@ -33,6 +35,33 @@ export interface BookMetadata {
   wordCount?: number;
   encrypted?: boolean;
   [key: string]: unknown;
+}
+
+export interface Collection {
+  id: string;
+  title: string;
+  color: string;
+  description?: string;
+  createdAt: number;
+  updatedAt: number;
+}
+
+export interface CollectionMembership {
+  collectionId: string;
+  documentId: string;
+  addedAt: number;
+}
+
+export interface LibraryStats {
+  total: number;
+  inTrash: number;
+  read: number;
+  toRead: number;
+  favorite: number;
+  byFormat: Record<string, number>;
+  byAuthor: Record<string, number>;
+  bySeries: Record<string, number>;
+  collections: number;
 }
 
 export interface ReadingLocation {
@@ -85,6 +114,14 @@ export interface StoredDocument {
   cover?: string;
   error?: string;
   deletedAt?: number;
+  favorites: boolean;
+  toRead: boolean;
+  haveRead: boolean;
+  authors: string[];
+  series: string;
+  seriesIndex?: number;
+  folder?: string;
+  collectionIds: string[];
 }
 
 export interface ReadingProgress {
@@ -233,6 +270,8 @@ export interface Citation {
   chapter?: string;
   snippet: string;
   location?: ReadingLocation;
+  documentId?: string;
+  title?: string;
 }
 
 export interface SourceReference extends Citation {
@@ -355,6 +394,12 @@ export interface UserPreferences {
   id: string;
   theme: ReaderTheme;
   readerTheme: ReaderTheme;
+  readerColorMode: ReaderColorMode;
+  textDirection: TextDirection;
+  twoPageLandscape: boolean;
+  singleColumn: boolean;
+  pageScaling: "fit" | "actual" | "custom";
+  pageScaleCustom: number;
   fontSize: number;
   lineHeight: number;
   fontFamily: "serif" | "sans" | "dyslexic";
@@ -363,7 +408,7 @@ export interface UserPreferences {
   ttsSpeed: number;
   ttsVoice: string;
   strictDocumentOnly: boolean;
-  aiMode: "local" | "server" | "ollama";
+  aiMode: "local" | "server" | "ollama" | "rag";
   ttsMode: "browser" | "server";
   autoSync: boolean;
   reduceMotion: boolean;

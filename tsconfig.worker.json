@@ -14,5 +14,13 @@
     "moduleDetection": "force",
     "forceConsistentCasingInFileNames": true
   },
-  "include": ["worker/**/*.ts"]
+  "include": [
+    "worker/**/*.ts",
+    "src/lib/rag/types.ts",
+    "src/lib/rag/settings.ts",
+    "src/lib/rag/crypto.ts",
+    "src/lib/rag/chunk.ts",
+    "src/lib/rag/prompt.ts",
+    "src/lib/rag/providers.ts"
+  ]
 }

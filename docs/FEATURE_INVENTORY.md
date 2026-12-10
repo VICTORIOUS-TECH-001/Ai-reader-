@@ -20,19 +20,33 @@ Status vocabulary: **working** = implemented and exercised by local code/tests; 
 | Server/Kokoro-ready TTS | Prepared | `src/lib/tts/kokoro.ts`, `worker/index.ts` | Requires user-operated endpoint and model licence review; no auto-download. |
 | WAV/ZIP audio export | Working | `src/lib/audio/export.ts`, `src/lib/audio/wav.ts` | WAV only from real provider PCM; otherwise manifest + text ZIP. |
 | RSVP speed reading | Working | `src/views/SpeedView.tsx`, `src/lib/text/tokenizer.ts` | Approximate pause model, not eye-tracking research. |
-| Document-grounded AI + strict mode | Working | `src/lib/ai/*`, `src/views/AIView.tsx`, `worker/index.ts` | Server AI requires authenticated Worker session; local fallback is extractive. |
-| GLM/OpenAI-compatible/Ollama | Prepared | `worker/index.ts`, `src/lib/ai/serverProvider.ts` | Provider keys/model endpoints configured server-side. |
+| Document-grounded AI + strict mode | Working | `src/lib/ai/*`, `src/views/AIView.tsx`, `worker/index.ts` | Default is Neon RAG; offline extractive tools remain available when explicitly selected. |
+| Neon RAG (OpenAI-compatible / Anthropic / Gemini) | Partial | `src/lib/rag/*`, `worker/rag.ts`, `db/migrations/0002_rag_admin.sql` | pgvector retrieval, encrypted keys, grounded prompts and admin corpus are implemented; no live paid-provider call was exercised. |
+| Separate Admin Studio (`/admin.html`) | Working | `admin.html`, `src/admin/*`, `worker/rag.ts` | ADMIN_TOKEN session, inner prompt, provider keys, shared corpus, site-data controls, audit log. |
+| GLM/OpenAI-compatible/Ollama legacy adapters | Prepared | `worker/index.ts`, `src/lib/ai/serverProvider.ts` | Env-configured `/api/ai/chat` path; disabled when `AI_PROVIDER=rag`. |
 | Smart Notes | Working | `src/views/NotesView.tsx`, `src/views/StudyView.tsx` | Markdown-style notes; no rich WYSIWYG editor. |
 | Flashcards/quizzes/FSRS | Working | `src/views/StudyView.tsx`, `src/lib/srs/fsrs.ts` | Local generation is cloze/extractive; AI generation validated/falls back. |
 | Dictionary/vocabulary SRS | Working | `src/lib/dict.ts`, `src/views/DictionaryView.tsx` | Dictionary API optional; timeout + persistent cache; manual save fallback. |
 | Research Desk | Working | `src/views/ResearchView.tsx` | Crossref/OpenAlex optional; no fabricated bibliography. |
-| Neon metadata sync | Prepared | `worker/index.ts`, `db/migrations/0001_init.sql`, `src/lib/db/neonSync.ts` | Requires Neon URL, `SYNC_TOKEN`, runtime connect; metadata only. |
+| Neon metadata sync + RAG store | Partial | `worker/index.ts`, `worker/rag.ts`, `db/migrations/*.sql`, `src/lib/db/neonSync.ts` | Requires Neon URL, `SYNC_TOKEN`, `ADMIN_TOKEN`, runtime connect and `npm run db:init`; original files/full chat/audio remain local. |
 | Backup/restore | Working | `src/lib/audio/export.ts`, `src/views/SettingsView.tsx` | Import keeps existing IDs; binary restore optional. |
 | PWA/offline shell | Working | `public/manifest.webmanifest`, `public/sw.js`, `src/main.tsx` | Offline shell/assets; network services remain optional. |
 | CSP/secure headers | Working | `index.html`, `public/_headers`, `worker/index.ts` | No `frame-ancestors`/COEP restrictions that would break previews or Ollama. |
-| ESLint/CI/tests | Working | `eslint.config.js`, `.github/workflows/ci.yml`, `src/lib/__tests__/core.test.tsx` | Unit/integration-style tests; no browser E2E suite yet. |
+| ESLint/CI/tests | Working | `eslint.config.js`, `.github/workflows/ci.yml`, `src/lib/__tests__/*` | 26 unit/integration-style tests including RAG adapters, encryption, prompts and Admin Studio render; no browser E2E suite yet. |
 | OCR | Later | Import warning in `src/lib/importDoc.ts` | No engine bundled, no fake button. |
 | Mind maps, M4B chapters, handwriting, collaborative research | Later | Typed extension points in `src/types.ts` | Not shipped. |
+
+## RAG / Admin Studio additions
+
+| Capability | Status | Boundary |
+| --- | --- | --- |
+| External provider chat (OpenAI-compatible, Anthropic, Gemini) | Partial | Unit-tested with mocked `fetch`; operator must supply real keys. |
+| External provider embeddings (OpenAI-compatible, Gemini) | Partial | Anthropic has no embeddings API; exact cosine search uses a bare `vector` column. |
+| Per-owner private + shared corpus retrieval | Working | SQL enforces `owner_id`/`visibility`; shared corpus is visible to all authenticated readers. |
+| Encrypted provider key storage | Working | AES-GCM in Neon; `RAG_CONFIG_KEY` recommended over `ADMIN_TOKEN` fallback. |
+| Admin system prompt / model settings | Working | Stored in `admin_settings`; strict `[sN]` rules appended by Worker. |
+| Site data browse/delete/purge + audit log | Working | Whitelisted tables; purge is destructive with no undo. |
+| Live Neon write / live paid-provider call | Not claimed | No credentials or production database were available in this workspace. |
 
 ## Prior review findings resolved
 

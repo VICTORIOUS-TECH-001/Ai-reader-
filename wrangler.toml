@@ -7,9 +7,10 @@ compatibility_date = "2024-11-12"
 compatibility_flags = ["nodejs_compat"]
 workers_dev = true
 
-# Non-secret defaults only. Set secrets with `wrangler secret put NAME`.
+# Non-secret defaults only. Set ADMIN_TOKEN, RAG_CONFIG_KEY, DATABASE_URL,
+# SYNC_TOKEN and any legacy provider keys with `wrangler secret put NAME`.
 [vars]
-AI_PROVIDER = "local"
+AI_PROVIDER = "rag"
 ALLOWED_ORIGIN = ""
 
 # Serve the Vite build from the same Worker. API routes are always routed to

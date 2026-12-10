@@ -1,16 +1,16 @@
 # Verification results
 
-Performed locally on 2026-12-09 (UTC) in `/home/user/Ai-reader-` on Node `v22.22.3` / npm `10.9.8`, after the Cloudflare Workers Builds follow-up (Wrangler 4, Worker static assets, Node engine pin). These are actual command outputs, not estimates.
+Performed locally on 2026-12-09 (UTC) in `/home/user/Ai-reader-` on Node `v22.22.3` / npm `10.9.8`, after the Cloudflare Workers Builds follow-up, dependency/deprecation-warning cleanup, and the Neon RAG / Admin Studio implementation. These are actual command outputs, not estimates.
 
 ## 1. Clean install
 
 ```text
 npm ci --no-audit --no-fund
-added 453 packages in 12s
+added 418 packages in 11s
 EXIT 0
 ```
 
-Warnings shown: `whatwg-encoding@3.1.1`, `node-domexception@1.0.0`, and `eslint@9.13.0` are deprecated. They do not fail the install.
+A second `npm ci` was piped through `grep -i deprecated`; output was `NONE`. The earlier `whatwg-encoding@3.1.1`, `node-domexception@1.0.0`, `eslint@9.13.0`, `sourcemap-codec`, and `rollup-plugin-inject` warnings are gone after upgrading jsdom, ESLint, Vite, Vitest, typescript-eslint and Wrangler, plus `overrides` for `esbuild@0.28.2` and `formdata-node@6.0.3`.
 
 ## 2. Lint
 
@@ -20,6 +20,8 @@ npm run lint
 EXIT 0 — no errors or warnings
 ```
 
+ESLint 10 introduced two new rules that were fixed in source: `preserve-caught-error` in `src/lib/dict.ts` (attach `{ cause: error }`) and `no-useless-assignment` in `src/lib/pdf/pdfEngine.ts` (remove an unused initializer). GitHub Actions was moved to `actions/checkout@v7.0.1` / `actions/setup-node@v7.2.0`, which use the Node 24 action runtime and remove the "Node.js 20 is deprecated" annotation. All new `src/lib/rag/*`, `src/admin/*`, and `worker/rag.ts` files pass the same flat config.
+
 ## 3. TypeScript
 
 ```text
@@ -28,40 +30,47 @@ npm run typecheck
 EXIT 0
 ```
 
-The browser app, Vite/Node config, and Cloudflare Worker are type-checked.
+The browser app, Vite/Node config, Cloudflare Worker, and the shared RAG modules included by `tsconfig.worker.json` are type-checked. `admin.html` is a second Vite entry with its own `src/admin/main.tsx`.
 
 ## 4. Tests
 
 ```text
-npm test -- --reporter=basic
-RUN v2.1.9
-✓ src/lib/__tests__/core.test.tsx (12 tests) 240ms
-Test Files 1 passed (1)
-Tests 12 passed (12)
-Duration 1.84s
+npm test
+RUN v5.1.2
+✓ src/lib/__tests__/rag.test.ts (13 tests)
+✓ src/lib/__tests__/core.test.tsx (12 tests)
+✓ src/lib/__tests__/adminStudio.test.tsx (1 test)
+Test Files 3 passed (3)
+Tests 26 passed (26)
+Duration 4.99s
 EXIT 0
 ```
 
-Covered: line-wrap repair, abbreviation-aware sentence splitting, tokenization/ORP/punctuation pauses, bounded deterministic chunking, SHA-256, ts-fsrs scheduling, WAV header, TXT import with IndexedDB binary asset, shared document session chunks/full text, duplicate Replace / Keep both, grounded local AI citations, local quiz generation, and a jsdom render of the application shell/navigation.
+Covered: line-wrap repair, abbreviation-aware sentence splitting, tokenization/ORP/punctuation pauses, bounded deterministic chunking, SHA-256, ts-fsrs scheduling, WAV header, TXT import with IndexedDB binary asset, shared document session chunks/full text, duplicate Replace / Keep both, grounded local AI citations, local quiz generation, a jsdom render of the application shell/navigation, RAG chunking, settings normalization, strict prompt construction, source selection, AES-GCM key round-trip and wrong-secret failure, masked key hints, OpenAI-compatible / Anthropic / Gemini chat request shapes, OpenAI-compatible / Gemini embeddings, Anthropic embedding rejection, and the Admin Studio login screen.
 
-The test run prints `Warning: Please use the legacy build in Node.js environments.` from importing PDF.js in jsdom; this is a Node/jsdom capability notice, not a browser runtime failure.
+The test run prints `Warning: Please use the legacy build in Node.js environments.` from importing PDF.js in jsdom; this is a Node/jsdom capability notice, not a browser runtime failure. Vitest 5 removed the old `basic` reporter; CI uses the default reporter.
 
 ## 5. Production build
 
 ```text
 npm run build
 > npm run typecheck && vite build
-✓ 1638 modules transformed
-dist/index.html                                   1.31 kB │ gzip:   0.65 kB
+vite v7.3.8 building client environment for production...
+✓ 1641 modules transformed
+dist/admin.html                                   1.17 kB │ gzip:   0.60 kB
+dist/index.html                                   1.38 kB │ gzip:   0.67 kB
 dist/assets/cursor-editorTextHighlight-*.svg      5.40 kB │ gzip:   2.15 kB
 dist/assets/pdf.worker.min-*.mjs             1,375.84 kB
-dist/assets/index-*.css                        140.42 kB │ gzip:  29.22 kB
-dist/assets/index-*.js                         959.26 kB │ gzip: 291.03 kB
-✓ built in 5.69s
+dist/assets/admin-*.css                           6.26 kB │ gzip:   1.80 kB
+dist/assets/main-*.css                          140.34 kB │ gzip:  29.21 kB
+dist/assets/admin-*.js                           19.80 kB │ gzip:   5.66 kB
+dist/assets/client-*.js                         142.73 kB │ gzip:  45.99 kB
+dist/assets/main-*.js                           812.36 kB │ gzip: 246.25 kB
+✓ built in 5.64s
 EXIT 0
 ```
 
-No Rollup warnings. `dist/_headers` (648 bytes) is present after the build. Chunk-size warning threshold is intentionally 4,000 kB because PDF.js and the worker are substantial; consider code-splitting PDF.js by route in a later optimization.
+No Rollup warnings. `dist/_headers` (687 bytes) is present after the build and marks `/admin.html` as `Cache-Control: no-store`. Chunk-size warning threshold is intentionally 4,000 kB because PDF.js and the worker are substantial; consider code-splitting PDF.js by route in a later optimization.
 
 ## 6. Dependency audit
 
@@ -69,23 +78,27 @@ No Rollup warnings. `dist/_headers` (648 bytes) is present after the build. Chun
 npm audit --omit=dev
 found 0 vulnerabilities
 EXIT 0
+
+npm audit
+found 0 vulnerabilities
+EXIT 0
 ```
 
-Initial `dompurify@3.1.7` had one high-severity production advisory group; upgrading to `3.5.1` cleared it. See [DEPENDENCY_AUDIT.md](DEPENDENCY_AUDIT.md). A full `npm audit` including dev dependencies reports pre-existing advisories in the ESLint/Vitest/Vite toolchain; the production audit is the release gate used here.
+Earlier dev-only advisories in `@eslint/plugin-kit`, `@vitest/mocker`, `esbuild`, `minimatch`, and `tinypool` were resolved by the toolchain upgrade and the two `overrides`. Neon RAG and the Admin Studio add no new packages. See [DEPENDENCY_AUDIT.md](DEPENDENCY_AUDIT.md).
 
 ## 7. Wrangler 4 dry run
 
 ```text
 npx wrangler deploy --dry-run --outdir /tmp/fc-wrangler-dry-run --config wrangler.toml
 ⛅️ wrangler 4.172.1
-✨ Read 18 files from the assets directory /home/user/Ai-reader-/dist
-Total Upload: 239.57 KiB / gzip: 63.68 KiB
-Bindings: env.AI_PROVIDER ("local"), env.ALLOWED_ORIGIN ("")
+✨ Read 22 files from the assets directory /home/user/Ai-reader-/dist
+Total Upload: 290.85 KiB / gzip: 74.18 KiB
+Bindings: env.AI_PROVIDER ("rag"), env.ALLOWED_ORIGIN ("")
 --dry-run: exiting now.
 EXIT 0
 ```
 
-This confirms Wrangler 4 parses `wrangler.toml`, bundles `worker/index.ts`, and reads the Vite `dist/` assets. It does **not** authenticate to Cloudflare, call the Workers API, or prove that the dashboard's `WRANGLER_CI_MATCH_TAG` is current. See [CLOUDFLARE_BUILDS.md](CLOUDFLARE_BUILDS.md).
+This confirms Wrangler 4 parses `wrangler.toml`, bundles `worker/index.ts` + `worker/rag.ts`, and reads both `dist/index.html` and `dist/admin.html` assets. It does **not** authenticate to Cloudflare, call the Workers API, or prove that the dashboard's `WRANGLER_CI_MATCH_TAG` is current. See [CLOUDFLARE_BUILDS.md](CLOUDFLARE_BUILDS.md).
 
 ## 8. Preview smoke check
 
@@ -97,12 +110,12 @@ This confirms Wrangler 4 parses `wrangler.toml`, bundles `worker/index.ts`, and 
 /brand/fire-counsel-logo.png    → HTTP 200
 ```
 
-Vite preview does not apply `public/_headers` as response headers. Both Cloudflare Pages and Workers static assets do apply `dist/_headers`; verify the response CSP/security headers after deploying to either target.
+Vite preview does not apply `public/_headers` as response headers. Both Cloudflare Pages and Workers static assets do apply `dist/_headers`; verify the response CSP/security headers after deploying to either target. The reader service worker explicitly excludes `/admin.html` from its offline shell cache.
 
-## 9. Not claimed
+## 9. RAG / Admin Studio verification boundaries
 
-- No production deployment was performed.
-- No Cloudflare account, Workers Build, dashboard setting, `WRANGLER_CI_MATCH_TAG`, or build token was accessed or changed.
-- No Neon database was contacted; migrations were not applied to production.
-- No browser E2E/Playwright run, screenshot set, uptime measurement, or performance benchmark was performed.
-- No live GLM/OpenAI-compatible/Ollama/Kokoro endpoint was exercised; those adapters are configuration-dependent and local fallback paths were tested instead.
+- Provider adapters are unit-tested with mocked `fetch`; no live OpenAI-compatible, Anthropic, Gemini, GLM, Ollama or Kokoro endpoint was called.
+- `db/migrations/0002_rag_admin.sql` and `scripts/db-init.mjs` were written and reviewed, but no Neon database was contacted and no migration was applied to production.
+- The Admin Studio login screen is rendered in jsdom; no browser E2E/Playwright run, screenshot set, uptime measurement, or performance benchmark was performed.
+- No production deployment, Cloudflare Workers Build, dashboard setting, build token, `ADMIN_TOKEN`, `RAG_CONFIG_KEY`, or `WRANGLER_CI_MATCH_TAG` was accessed or changed.
+- No screenshots, deployments, uptime or performance claims are fabricated.
