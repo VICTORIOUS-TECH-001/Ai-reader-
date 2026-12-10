@@ -15,7 +15,9 @@
     "test:watch": "vitest",
     "db:init": "node --env-file=.env.local scripts/db-init.mjs",
     "worker:dev": "wrangler dev --config wrangler.toml",
-    "worker:deploy": "wrangler deploy --config wrangler.toml"
+    "worker:deploy": "wrangler deploy --config wrangler.toml",
+    "worker:deploy:ci": "env -u WRANGLER_CI_MATCH_TAG wrangler deploy --config wrangler.toml",
+    "worker:preview": "wrangler preview --config wrangler.toml"
   },
   "dependencies": {
     "@neondatabase/serverless": "^1.0.0",
@@ -51,9 +53,9 @@
     "typescript-eslint": "8.11.0",
     "vite": "^5.4.10",
     "vitest": "^2.1.4",
-    "wrangler": "3.83.0"
+    "wrangler": "4.172.1"
   },
   "engines": {
-    "node": ">=20"
+    "node": ">=22.12.0"
   }
 }

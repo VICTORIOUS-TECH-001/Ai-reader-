@@ -11,6 +11,7 @@
 - **Research Desk does not verify legal citations.** Crossref/OpenAlex records are external candidates; DOI/BibTeX parsing is minimal. Export and source cards preserve snippets rather than inventing metadata.
 - **Neon is metadata-only.** Pulled documents without local binaries are placeholders. No cloud file/chat/audio sync.
 - **Session cookies are same-site oriented.** Deploy the Worker behind `/api/*` on the Pages domain. Cross-site `workers.dev` cookie auth is not reliable; CLI bearer tokens are supported.
+- **Cloudflare Workers Builds is operator-configured.** A stale `WRANGLER_CI_MATCH_TAG` after a Worker rename/recreate can fail deployment with a misleading name-mismatch error. See [CLOUDFLARE_BUILDS.md](CLOUDFLARE_BUILDS.md); the dashboard Git connection must be reconciled there.
 - **Rate limiting is in-memory per Worker isolate.** Use Cloudflare WAF/rate limiting for production-scale abuse protection.
 - **No browser E2E suite yet.** Tests cover core primitives, import/session/duplicate handling, local AI, WAV header and a jsdom shell render. CI runs lint, typecheck, tests and build.
 - **No OPFS implementation yet.** Large binaries use IndexedDB `ArrayBuffer` records, not `window.localStorage`. OPFS remains a future storage backend.

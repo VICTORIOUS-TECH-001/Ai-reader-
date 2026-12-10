@@ -10,6 +10,8 @@ A local-first, professional reading environment for PDF, EPUB, TXT, Markdown and
 
 ## Quick start
 
+Requires Node 22.12+ (see `.nvmrc`; Wrangler 4 requires at least 22.12.0).
+
 ```bash
 npm ci
 npm run dev
@@ -25,7 +27,7 @@ npm run build
 npm run preview
 ```
 
-For optional metadata sync and server AI/TTS, see [docs/SETUP_DEPLOYMENT.md](docs/SETUP_DEPLOYMENT.md).
+For optional metadata sync and server AI/TTS, see [docs/SETUP_DEPLOYMENT.md](docs/SETUP_DEPLOYMENT.md). For Cloudflare Workers Builds errors such as the Wrangler name/tag mismatch, see [docs/CLOUDFLARE_BUILDS.md](docs/CLOUDFLARE_BUILDS.md).
 
 ## What works
 
@@ -54,10 +56,10 @@ Known limitations: [docs/KNOWN_LIMITATIONS.md](docs/KNOWN_LIMITATIONS.md).
 - `src/lib/pdf/` — typed PDF.js loader/renderer, text layer, search helper.
 - `src/lib/ai/` — provider-neutral adapters, local extractive study tools, citation-safe manager.
 - `src/lib/tts/` — browser SpeechSynthesis and Kokoro-ready server provider, resumable job engine.
-- `worker/index.ts` — Cloudflare Worker: health, signed session, grounded AI proxy, TTS proxy, Neon metadata sync.
+- `worker/index.ts` — Cloudflare Worker: health, signed session, grounded AI proxy, TTS proxy, Neon metadata sync. `wrangler.toml` also serves `dist/` as static assets and routes `/api/*` to this Worker.
 - `db/migrations/0001_init.sql` — owner-scoped Neon metadata schema.
 
-More: [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md), [docs/DATA_FLOW.md](docs/DATA_FLOW.md), [docs/API_COMPATIBILITY.md](docs/API_COMPATIBILITY.md), [docs/MIGRATION_PLAN.md](docs/MIGRATION_PLAN.md), [docs/CHANGED_FILES.md](docs/CHANGED_FILES.md), [docs/REVIEW_IMPLEMENTATION.md](docs/REVIEW_IMPLEMENTATION.md).
+More: [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md), [docs/DATA_FLOW.md](docs/DATA_FLOW.md), [docs/API_COMPATIBILITY.md](docs/API_COMPATIBILITY.md), [docs/MIGRATION_PLAN.md](docs/MIGRATION_PLAN.md), [docs/CLOUDFLARE_BUILDS.md](docs/CLOUDFLARE_BUILDS.md), [docs/CHANGED_FILES.md](docs/CHANGED_FILES.md), [docs/REVIEW_IMPLEMENTATION.md](docs/REVIEW_IMPLEMENTATION.md).
 
 ## Privacy and data ownership
 
@@ -77,7 +79,7 @@ Copy `.env.example` and `worker/.dev.vars.example`. Only non-secret `VITE_*` val
 
 ## Verification
 
-Actual local results are recorded in [docs/VERIFICATION.md](docs/VERIFICATION.md). No screenshots, production deployment, uptime or performance claims are fabricated. `npm audit --omit=dev` currently reports zero production vulnerabilities after the DOMPurify upgrade; see [docs/DEPENDENCY_AUDIT.md](docs/DEPENDENCY_AUDIT.md).
+Actual local results are recorded in [docs/VERIFICATION.md](docs/VERIFICATION.md), including a Wrangler 4 `deploy --dry-run` that parses the config and reads `dist/` assets. No screenshots, production deployment, uptime or performance claims are fabricated. `npm audit --omit=dev` currently reports zero production vulnerabilities after the DOMPurify upgrade; see [docs/DEPENDENCY_AUDIT.md](docs/DEPENDENCY_AUDIT.md).
 
 ## Third-party and reference projects
 
