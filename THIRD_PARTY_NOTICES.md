@@ -38,7 +38,8 @@ Versions reflect `npm ci` in this workspace on 2026-12-09; `package-lock.json` i
 - No large model is bundled or automatically downloaded.
 - Browser SpeechSynthesis uses voices supplied by the user's browser/OS; their terms are governed by that browser/OS.
 - Kokoro-ready TTS requires a user-operated `TTS_ENDPOINT`. Kokoro model weights/terms are not verified or bundled here; review the selected model's licence before deployment.
-- GLM / OpenAI-compatible endpoints are user-configured paid or hosted services. Keys remain in Worker secrets.
+- GLM / OpenAI-compatible legacy endpoints are user-configured paid or hosted services; their keys remain in Worker secrets.
+- Neon RAG supports operator-configured OpenAI-compatible, Anthropic and Gemini APIs. Keys are entered in `/admin.html`, encrypted with WebCrypto AES-GCM, and stored in Neon; no provider SDK is bundled. Each provider's terms, model licence and data-processing policy remain the operator's responsibility.
 - Ollama models are user-installed; each model's own licence applies.
 - Dictionary definitions come from `dictionaryapi.dev`; Crossref and OpenAlex are optional research lookups. External records are clearly separated from document evidence.
 

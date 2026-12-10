@@ -141,4 +141,66 @@ Additional changes to remove the npm deprecation warnings and GitHub Actions Nod
 
 Toolchain: ESLint 10.16.0, typescript-eslint 8.75.0, Vite 7.3.8, Vitest 5.1.2, jsdom 28.1.0; `overrides` for `esbuild@0.28.2` and `formdata-node@6.0.3`; `actions/checkout@v7.0.1` and `actions/setup-node@v7.2.0`.
 
+## Neon RAG + Admin Studio
+
+Additional changes for external-provider RAG backed by Neon, plus the separate administration HTML entry:
+
+```text
+ M .env.example
+ M README.md
+ M THIRD_PARTY_NOTICES.md
+ M docs/API_COMPATIBILITY.md
+ M docs/ARCHITECTURE.md
+ M docs/CLOUDFLARE_BUILDS.md
+ M docs/DATA_FLOW.md
+ M docs/DEPENDENCY_AUDIT.md
+ M docs/FEATURE_INVENTORY.md
+ M docs/KNOWN_LIMITATIONS.md
+ M docs/MIGRATION_PLAN.md
+ M docs/RISK_LIST.md
+ M docs/SETUP_DEPLOYMENT.md
+ M docs/VERIFICATION.md
+ M public/_headers
+ M public/sw.js
+ M scripts/db-init.mjs
+ M src/lib/ai/config.ts
+ M src/lib/ai/manager.ts
+ M src/lib/ai/providers.ts
+ M src/lib/ai/types.ts
+ M src/lib/db/neonSync.ts
+ M src/lib/readera/features.ts
+ M src/store/appStore.ts
+ M src/types.ts
+ M src/views/AIView.tsx
+ M src/views/SettingsView.tsx
+ M src/vite-env.d.ts
+ M tsconfig.worker.json
+ M vite.config.ts
+ M worker/.dev.vars.example
+ M worker/index.ts
+ M wrangler.toml
+?? admin.html
+?? db/migrations/0002_rag_admin.sql
+?? docs/RAG_ADMIN_STUDIO.md
+?? src/admin/AdminStudio.tsx
+?? src/admin/admin.css
+?? src/admin/main.tsx
+?? src/lib/__tests__/adminStudio.test.tsx
+?? src/lib/__tests__/rag.test.ts
+?? src/lib/rag/chunk.ts
+?? src/lib/rag/client.ts
+?? src/lib/rag/crypto.ts
+?? src/lib/rag/prompt.ts
+?? src/lib/rag/provider.ts
+?? src/lib/rag/providers.ts
+?? src/lib/rag/settings.ts
+?? src/lib/rag/types.ts
+?? worker/db.ts
+?? worker/http.ts
+?? worker/rag.ts
+?? worker/types.ts
+```
+
+No new npm packages: RAG and Admin Studio use the existing `@neondatabase/serverless` client, WebCrypto, `fetch`, React and Vite multi-entry builds.
+
 Ignored build/install artifacts: `dist/`, `node_modules/`, `.wrangler/`, local env files.

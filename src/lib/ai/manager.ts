@@ -110,12 +110,20 @@ export class AIAssistant {
         },
       );
     } catch (error) {
+      if (this.provider.mode === "rag") throw error;
       if (error instanceof LocalFallbackError || error instanceof TypeError) return local();
       return `${local()}\n\n_Server AI was unavailable: ${error instanceof Error ? error.message : String(error)}. Local document-only tools were used instead._`;
     }
   }
 
   async ask(question: string, corpus: DocChunk[], opts?: ChatOptions): Promise<AskResult> {
+    if (this.provider.chatDetailed) {
+      const detail = await this.provider.chatDetailed(
+        [{ role: "user", content: `QUESTION: ${question}\n\nUse [sN] citation markers for every grounded claim.` }],
+        { ...opts, documentOnly: this.config.documentOnly, task: "Answer the question" },
+      );
+      return { answer: detail.answer, citations: detail.citations ?? [] };
+    }
     const chunks = this.retrieve(question, corpus, 8);
     if (chunks.length === 0) {
       return {
@@ -133,6 +141,7 @@ export class AIAssistant {
       );
       return { answer, citations: this.parseCitations(answer, order) };
     } catch (error) {
+      if (this.provider.mode === "rag") throw error;
       const fallback = localAnswer(question, chunks);
       if (error instanceof LocalFallbackError || error instanceof TypeError) return fallback;
       return {
@@ -202,7 +211,8 @@ export class AIAssistant {
         },
       );
       return Array.isArray(result) ? result : result.cards;
-    } catch {
+    } catch (error) {
+      if (this.provider.mode === "rag") throw error;
       return localFlashcards(corpus, count);
     }
   }
@@ -223,7 +233,8 @@ export class AIAssistant {
           };
         },
       );
-    } catch {
+    } catch (error) {
+      if (this.provider.mode === "rag") throw error;
       return localQuiz(corpus, count);
     }
   }

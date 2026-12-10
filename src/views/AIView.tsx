@@ -1,9 +1,9 @@
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useLiveQuery } from "dexie-react-hooks";
-import { BookOpen, Brain, Copy, FileQuestion, ListChecks, NotebookPen, Plus, Send, Sparkles, Trash2 } from "lucide-react";
+import { BookOpen, Brain, Copy, Database, FileQuestion, ListChecks, NotebookPen, Plus, Send, ShieldAlert, Sparkles, Trash2 } from "lucide-react";
 import { Badge, Button, EmptyState, Spinner } from "@/components/ui";
 import { AIAssistant, type DocChunk } from "@/lib/ai/manager";
-import type { AIConfig } from "@/lib/ai/types";
+import { configFromPreferences } from "@/lib/ai/config";
 import { session } from "@/lib/docSession";
 import {
   listConversations,
@@ -12,19 +12,18 @@ import {
   putNote,
   putQuiz,
 } from "@/lib/db/localStore";
+import { getRagStatus, indexDocument, RagApiError } from "@/lib/rag/client";
+import type { RagStatus } from "@/lib/rag/types";
 import { useApp } from "@/store/appStore";
 import type { AIConversation, AIMessage, Flashcard, Quiz, StudyNote } from "@/types";
 
-function configFor(mode: AIConfig["mode"], strictDocumentOnly: boolean): AIConfig {
-  return {
-    mode,
-    endpoint: (import.meta.env.VITE_API_BASE_URL || "/api").replace(/\/$/, ""),
-    ollamaBaseUrl: import.meta.env.VITE_OLLAMA_BASE_URL || "http://127.0.0.1:11434",
-    model: import.meta.env.VITE_OLLAMA_MODEL || "llama3",
-    documentOnly: strictDocumentOnly,
-    label: mode === "ollama" ? "Ollama (local)" : mode === "local" ? "Local extractive tools" : "Server AI",
-  };
-}
+const UNAUTHENTICATED_STATUS: RagStatus = {
+  authenticated: false,
+  configured: false,
+  documents: [],
+  sharedChunks: 0,
+  adminStudio: "/admin.html",
+};
 
 function newConversation(docId?: string): AIConversation {
   const now = Date.now();
@@ -51,13 +50,32 @@ export function AIView() {
   const [conversation, setConversation] = useState<AIConversation>(() => newConversation(doc?.id));
   const [input, setInput] = useState("");
   const [busy, setBusy] = useState(false);
+  const [indexing, setIndexing] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [ragStatus, setRagStatus] = useState<RagStatus | null>(null);
   const scrollRef = useRef<HTMLDivElement>(null);
   const conversations = useLiveQuery(() => listConversations(doc?.id), [doc?.id], []);
   const assistant = useMemo(
-    () => new AIAssistant(configFor(preferences.aiMode, preferences.strictDocumentOnly)),
-    [preferences.aiMode, preferences.strictDocumentOnly],
+    () => new AIAssistant(configFromPreferences(preferences, doc?.id)),
+    [preferences, doc?.id],
   );
+
+  const refreshRagStatus = useCallback(async () => {
+    if (preferences.aiMode !== "rag") {
+      setRagStatus(null);
+      return;
+    }
+    try {
+      setRagStatus(await getRagStatus());
+    } catch (cause) {
+      if (cause instanceof RagApiError && cause.status === 401) setRagStatus(UNAUTHENTICATED_STATUS);
+      else setRagStatus(null);
+    }
+  }, [preferences.aiMode]);
+
+  useEffect(() => {
+    void refreshRagStatus();
+  }, [refreshRagStatus, doc?.id]);
 
   useEffect(() => {
     let cancelled = false;
@@ -96,6 +114,38 @@ export function AIView() {
     };
     void persist(next);
     return next;
+  }
+
+  async function handleIndex() {
+    if (!doc || chunks.length === 0 || indexing) return;
+    setIndexing(true);
+    setError(null);
+    try {
+      const result = await indexDocument({
+        documentId: doc.id,
+        title: doc.title,
+        format: doc.format,
+        hash: doc.hash,
+        metadata: { sourceName: doc.sourceName },
+        chunks: chunks.slice(0, 400).map((chunk) => ({
+          text: chunk.text.slice(0, 8_000),
+          page: chunk.page,
+          chapter: chunk.chapter,
+          location: chunk.location as Record<string, unknown> | undefined,
+        })),
+      });
+      notify(`Indexed ${result.chunkCount} passages in Neon`, "success");
+      await refreshRagStatus();
+    } catch (cause) {
+      const message = cause instanceof Error ? cause.message : String(cause);
+      setError(
+        message.includes("sync session")
+          ? `${message} Open Settings → Optional metadata sync first.`
+          : message,
+      );
+    } finally {
+      setIndexing(false);
+    }
   }
 
   async function send(question = input) {
@@ -218,6 +268,10 @@ export function AIView() {
     }
   }
 
+  const indexedDoc = ragStatus?.documents.find((item) => item.sourceDocumentId === doc?.id);
+  const isIndexed = Boolean(indexedDoc);
+  const ragMode = preferences.aiMode === "rag";
+
   return (
     <div className="mx-auto grid h-full max-w-7xl gap-4 p-4 md:grid-cols-[240px_1fr] md:p-6">
       <aside className="panel hidden min-h-0 flex-col md:flex">
@@ -236,7 +290,7 @@ export function AIView() {
         </div>
         <div className="border-t p-3 text-xs" style={{ borderColor: "var(--line)", color: "var(--muted)" }}>
           <div className="font-semibold" style={{ color: "var(--text)" }}>{assistant.providerLabel}</div>
-          <p className="mt-1">Chat history is stored locally in IndexedDB and is never uploaded to Neon.</p>
+          <p className="mt-1">Chat history stays in IndexedDB. RAG passages are indexed in Neon only when you choose “Index for AI”.</p>
         </div>
       </aside>
 
@@ -248,8 +302,19 @@ export function AIView() {
               {doc ? `${doc.title} · ${chunks.length} source passages` : "No document open"}
             </p>
           </div>
-          <div className="flex items-center gap-2">
+          <div className="flex flex-wrap items-center gap-2">
             <Badge tone="ember">{assistant.mode}</Badge>
+            {ragMode && (
+              <>
+                <Badge tone={isIndexed ? "good" : "warn"}>{isIndexed ? `${indexedDoc?.chunkCount} chunks indexed` : "Not indexed"}</Badge>
+                {ragStatus && !ragStatus.authenticated && (
+                  <Button className="px-2 py-1 text-xs" onClick={() => setView("settings")}>Connect sync</Button>
+                )}
+                <Button className="px-2 py-1 text-xs" onClick={() => void handleIndex()} disabled={indexing || !doc || !chunks.length || !ragStatus?.authenticated}>
+                  <Database size={13} /> {indexing ? "Indexing…" : isIndexed ? "Re-index" : "Index for AI"}
+                </Button>
+              </>
+            )}
             <label className="flex items-center gap-1 text-xs">
               <input type="checkbox" checked={preferences.strictDocumentOnly} onChange={(event) => void updatePreferences({ strictDocumentOnly: event.target.checked })} />
               Document only
@@ -257,6 +322,14 @@ export function AIView() {
             <Button className="px-2 py-1 text-xs md:hidden" onClick={() => setConversation(newConversation(doc?.id))} aria-label="New chat"><Plus size={14} /></Button>
           </div>
         </header>
+
+        {ragMode && ragStatus && !ragStatus.configured && (
+          <div className="flex flex-wrap items-center gap-2 border-b px-4 py-2 text-xs" style={{ borderColor: "var(--line)", background: "var(--surface-2)", color: "var(--muted)" }}>
+            <ShieldAlert size={14} className="text-counsel-warn" />
+            <span className="flex-1">External providers are not configured. Add API keys and a system prompt in Admin Studio before querying.</span>
+            <Button className="px-2 py-1 text-xs" onClick={() => window.open("/admin.html", "_blank", "noopener,noreferrer")}>Open Admin Studio</Button>
+          </div>
+        )}
 
         <div className="flex flex-wrap gap-1.5 border-b px-3 py-2" style={{ borderColor: "var(--line)" }}>
           <Button className="px-2 py-1 text-xs" onClick={() => void runAction("summary")} disabled={busy}><BookOpen size={13} /> Summary</Button>
@@ -273,7 +346,7 @@ export function AIView() {
             <EmptyState
               icon="✨"
               title="Ask only what the document can support"
-              hint="Answers use [sN] citations mapped to exact source passages. Without a configured provider, deterministic local extractive answers are used."
+              hint="Answers use [sN] citations mapped to exact source passages. In Neon RAG mode, connect a sync session, index the document, and configure provider keys in Admin Studio first."
               action={!doc ? <Button onClick={() => setView("library")}>Open a document</Button> : <Button variant="primary" onClick={() => void runAction("summary")}>Summarize this document</Button>}
             />
           ) : conversation.messages.map((message) => (
@@ -284,14 +357,14 @@ export function AIView() {
                   <div className="mt-3 space-y-1 border-t pt-2 text-xs" style={{ borderColor: "var(--line)", color: "var(--muted)" }}>
                     <div className="font-semibold" style={{ color: "var(--text)" }}>Sources</div>
                     {message.citations.map((citation, index) => (
-                      <div key={index}>{citation.page ? `p.${citation.page}` : citation.chapter ?? `Source ${index + 1}`}: “{citation.snippet}”</div>
+                      <div key={index}>{citation.title ? `${citation.title} · ` : ""}{citation.page ? `p.${citation.page}` : citation.chapter ?? `Source ${index + 1}`}: “{citation.snippet}”</div>
                     ))}
                   </div>
                 )}
               </div>
             </article>
           ))}
-          {busy && <Spinner label="Thinking with document excerpts…" />}
+          {busy && <Spinner label="Thinking with indexed passages…" />}
           {error && <p className="text-sm text-counsel-bad" role="alert">{error}</p>}
         </div>
 
@@ -315,7 +388,7 @@ export function AIView() {
           <Button variant="primary" type="submit" disabled={busy || !input.trim()} aria-label="Send question"><Send size={16} /></Button>
         </form>
         <p className="px-3 pb-2 text-[11px]" style={{ color: "var(--muted)" }}>
-          <Brain size={11} className="mr-1 inline" /> Server keys are never in the browser bundle. No provider configured? Local extractive answers still work.
+          <Brain size={11} className="mr-1 inline" /> Provider keys are entered in Admin Studio, encrypted in Neon, and never shipped to the browser. Switch to Local extractive tools in Settings for offline use.
         </p>
       </main>
     </div>

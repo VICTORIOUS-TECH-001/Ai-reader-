@@ -5,5 +5,8 @@
   Permissions-Policy: camera=(), microphone=(), geolocation=(), payment=(), usb=(), serial=(), bluetooth=()
   Cross-Origin-Resource-Policy: same-origin
 
+/admin.html
+  Cache-Control: no-store
+
 /sw.js
   Cache-Control: no-cache

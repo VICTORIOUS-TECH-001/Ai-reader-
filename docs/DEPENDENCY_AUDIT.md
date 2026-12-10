@@ -45,6 +45,7 @@ After the toolchain upgrade, both `npm audit --omit=dev` and full `npm audit` re
 - `wrangler` was upgraded from `3.83.0` to `4.172.1` for Workers Builds `WRANGLER_CI_OVERRIDE_NAME` handling, the current `wrangler preview` command, and `assets.run_worker_first` route patterns. Wrangler 4 requires Node >=22.12.0; `.nvmrc` pins `22`, GitHub Actions reads that file, and Cloudflare's build image defaults to Node 24.22.1.
 - The dev toolchain was upgraded to ESLint 10.16.0, typescript-eslint 8.75.0, Vite 7.3.8, Vitest 5.1.2 and jsdom 28.1.0. `npm ci` no longer prints deprecation warnings (`whatwg-encoding`, `node-domexception`, `eslint@9.13.0`, `sourcemap-codec`, `rollup-plugin-inject`) and the full dependency audit is clean. `overrides` pin `esbuild@0.28.2` and `formdata-node@6.0.3` to avoid upstream advisories/deprecated transitive packages.
 - `actions/checkout@v7.0.1` and `actions/setup-node@v7.2.0` use the Node 24 action runtime, removing GitHub's "Node.js 20 is deprecated" annotation.
+- Neon RAG and the Admin Studio add **no new runtime or dev dependencies**: they use the existing `@neondatabase/serverless` client, WebCrypto, `fetch`, React and Vite multi-entry builds. External AI provider APIs are operator-configured services, not bundled packages.
 - No CDN scripts, remote fonts, analytics, telemetry, or auto-downloaded model weights.
 
 ## Model and service licensing

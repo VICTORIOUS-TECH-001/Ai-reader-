@@ -233,6 +233,8 @@ export interface Citation {
   chapter?: string;
   snippet: string;
   location?: ReadingLocation;
+  documentId?: string;
+  title?: string;
 }
 
 export interface SourceReference extends Citation {
@@ -363,7 +365,7 @@ export interface UserPreferences {
   ttsSpeed: number;
   ttsVoice: string;
   strictDocumentOnly: boolean;
-  aiMode: "local" | "server" | "ollama";
+  aiMode: "local" | "server" | "ollama" | "rag";
   ttsMode: "browser" | "server";
   autoSync: boolean;
   reduceMotion: boolean;

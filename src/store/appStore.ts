@@ -134,7 +134,7 @@ function getPreferencesDefault(): UserPreferences {
     ttsSpeed: 1,
     ttsVoice: "",
     strictDocumentOnly: true,
-    aiMode: "server",
+    aiMode: "rag",
     ttsMode: "browser",
     autoSync: false,
     reduceMotion: false,

@@ -1,22 +1,18 @@
 /// <reference types="@cloudflare/workers-types" />
-import { neon } from "@neondatabase/serverless";
-
-interface Env {
-  DATABASE_URL?: string;
-  SYNC_TOKEN?: string;
-  ALLOWED_ORIGIN?: string;
-  AI_PROVIDER?: "local" | "glm" | "openai-compatible" | "ollama";
-  GLM_API_KEY?: string;
-  GLM_BASE_URL?: string;
-  GLM_MODEL?: string;
-  OPENAI_COMPATIBLE_API_KEY?: string;
-  OPENAI_COMPATIBLE_BASE_URL?: string;
-  OPENAI_COMPATIBLE_MODEL?: string;
-  OLLAMA_BASE_URL?: string;
-  OLLAMA_MODEL?: string;
-  TTS_ENDPOINT?: string;
-  TTS_API_KEY?: string;
-}
+import type { Env } from "./types";
+import { database } from "./db";
+import {
+  SESSION_COOKIE,
+  SESSION_TTL_SECONDS,
+  corsHeaders,
+  fetchWithTimeout,
+  json,
+  ownerId,
+  rateLimited,
+  readJson,
+  signSession,
+} from "./http";
+import { handleRagRoutes } from "./rag";
 
 interface AIMessage {
   role: "system" | "user" | "assistant";
@@ -67,140 +63,6 @@ interface TtsPayload {
   format?: "wav" | "mp3";
 }
 
-const SESSION_COOKIE = "fc_reader_session";
-const SESSION_TTL_SECONDS = 60 * 60 * 24 * 7;
-const buckets = new Map<string, number[]>();
-
-function rateLimited(request: Request): boolean {
-  const key = request.headers.get("CF-Connecting-IP") ?? "anonymous";
-  const now = Date.now();
-  const hits = (buckets.get(key) ?? []).filter((time) => now - time < 60_000);
-  hits.push(now);
-  buckets.set(key, hits);
-  return hits.length > 60;
-}
-
-function corsHeaders(request: Request, env: Env): Record<string, string> {
-  const configured = (env.ALLOWED_ORIGIN ?? "")
-    .split(",")
-    .map((value) => value.trim())
-    .filter(Boolean);
-  const origin = request.headers.get("Origin");
-  const fallback = configured[0] ?? new URL(request.url).origin;
-  const allowOrigin = origin && configured.includes(origin) ? origin : fallback;
-  return {
-    "Access-Control-Allow-Origin": allowOrigin,
-    "Access-Control-Allow-Credentials": "true",
-    "Access-Control-Allow-Methods": "GET, POST, PUT, DELETE, OPTIONS",
-    "Access-Control-Allow-Headers": "Content-Type, Authorization, X-Owner-Id",
-    Vary: "Origin",
-  };
-}
-
-function json(
-  data: unknown,
-  status: number,
-  request: Request,
-  env: Env,
-  extra: Record<string, string> = {},
-): Response {
-  return new Response(JSON.stringify(data), {
-    status,
-    headers: {
-      "Content-Type": "application/json; charset=utf-8",
-      "Cache-Control": "no-store",
-      "X-Content-Type-Options": "nosniff",
-      "Referrer-Policy": "strict-origin-when-cross-origin",
-      ...corsHeaders(request, env),
-      ...extra,
-    },
-  });
-}
-
-async function readJson<T>(request: Request): Promise<T> {
-  const text = await request.text();
-  if (text.length > 500_000) throw new Error("Payload too large");
-  return JSON.parse(text) as T;
-}
-
-function database(env: Env): ReturnType<typeof neon> | null {
-  return env.DATABASE_URL ? neon(env.DATABASE_URL) : null;
-}
-
-function base64url(bytes: Uint8Array): string {
-  let binary = "";
-  for (const byte of bytes) binary += String.fromCharCode(byte);
-  return btoa(binary).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
-}
-
-function fromBase64url(value: string): Uint8Array {
-  const padded = value.replace(/-/g, "+").replace(/_/g, "/") + "=".repeat((4 - (value.length % 4)) % 4);
-  const binary = atob(padded);
-  return Uint8Array.from(binary, (char) => char.charCodeAt(0));
-}
-
-async function hmacKey(env: Env): Promise<CryptoKey | null> {
-  if (!env.SYNC_TOKEN) return null;
-  return crypto.subtle.importKey(
-    "raw",
-    new TextEncoder().encode(env.SYNC_TOKEN),
-    { name: "HMAC", hash: "SHA-256" },
-    false,
-    ["sign", "verify"],
-  );
-}
-
-async function signSession(owner: string, env: Env): Promise<string> {
-  const key = await hmacKey(env);
-  if (!key) throw new Error("SYNC_TOKEN is not configured");
-  const payload = `${base64url(new TextEncoder().encode(owner))}.${Math.floor(Date.now() / 1000) + SESSION_TTL_SECONDS}`;
-  const signature = await crypto.subtle.sign("HMAC", key, new TextEncoder().encode(payload));
-  return `${payload}.${base64url(new Uint8Array(signature))}`;
-}
-
-async function verifySession(value: string | undefined, env: Env): Promise<string | null> {
-  if (!value) return null;
-  const key = await hmacKey(env);
-  if (!key) return null;
-  const parts = value.split(".");
-  if (parts.length !== 3) return null;
-  const [encodedOwner, expiry, signature] = parts;
-  const payload = `${encodedOwner}.${expiry}`;
-  const valid = await crypto.subtle.verify(
-    "HMAC",
-    key,
-    fromBase64url(signature) as BufferSource,
-    new TextEncoder().encode(payload),
-  );
-  if (!valid) return null;
-  if (Number(expiry) * 1000 < Date.now()) return null;
-  try {
-    return new TextDecoder().decode(fromBase64url(encodedOwner));
-  } catch {
-    return null;
-  }
-}
-
-function cookieValue(request: Request, name: string): string | undefined {
-  const cookies = request.headers.get("Cookie") ?? "";
-  for (const part of cookies.split(";")) {
-    const [key, ...rest] = part.trim().split("=");
-    if (key === name) return rest.join("=");
-  }
-  return undefined;
-}
-
-async function ownerId(request: Request, env: Env): Promise<string | null> {
-  const sessionOwner = await verifySession(cookieValue(request, SESSION_COOKIE), env);
-  if (sessionOwner) return sessionOwner;
-  // Server-to-server / CLI access: the bearer token is a server secret and is
-  // never shipped to the browser. Only a token holder may choose ownerId.
-  const auth = request.headers.get("Authorization");
-  if (env.SYNC_TOKEN && auth === `Bearer ${env.SYNC_TOKEN}`) {
-    return request.headers.get("X-Owner-Id")?.trim() || "default";
-  }
-  return null;
-}
 
 function aiConfigured(env: Env): boolean {
   switch (env.AI_PROVIDER) {
@@ -210,18 +72,10 @@ function aiConfigured(env: Env): boolean {
       return Boolean(env.OPENAI_COMPATIBLE_API_KEY);
     case "ollama":
       return Boolean(env.OLLAMA_BASE_URL);
+    case "rag":
+      return Boolean(env.DATABASE_URL && env.ADMIN_TOKEN);
     default:
       return false;
-  }
-}
-
-async function fetchWithTimeout(input: string, init: RequestInit, timeoutMs = 30_000): Promise<Response> {
-  const controller = new AbortController();
-  const timer = setTimeout(() => controller.abort(), timeoutMs);
-  try {
-    return await fetch(input, { ...init, signal: controller.signal });
-  } finally {
-    clearTimeout(timer);
   }
 }
 
@@ -273,6 +127,9 @@ async function callOllama(env: Env, messages: AIMessage[]): Promise<string> {
 
 async function callAI(env: Env, messages: AIMessage[]): Promise<string> {
   if (env.AI_PROVIDER === "ollama") return callOllama(env, messages);
+  if (env.AI_PROVIDER === "rag") {
+    throw new Error("Legacy /api/ai/chat is disabled in RAG mode; use /api/rag/query");
+  }
   if (env.AI_PROVIDER === "glm" || env.AI_PROVIDER === "openai-compatible") {
     return callOpenAICompatible(env, messages);
   }
@@ -282,6 +139,14 @@ async function callAI(env: Env, messages: AIMessage[]): Promise<string> {
 async function handleAIChat(request: Request, env: Env): Promise<Response> {
   if (!(await ownerId(request, env))) {
     return json({ error: "Connect a sync session before using server AI" }, 401, request, env);
+  }
+  if (env.AI_PROVIDER === "rag") {
+    return json(
+      { error: "Legacy /api/ai/chat is disabled in RAG mode", ragEndpoint: "/api/rag/query" },
+      400,
+      request,
+      env,
+    );
   }
   if (!aiConfigured(env)) {
     return json({ error: "No server AI provider configured", localFallback: true }, 501, request, env);
@@ -498,6 +363,7 @@ async function handlePushNotes(request: Request, env: Env): Promise<Response> {
   return json({ pushed }, 200, request, env);
 }
 
+
 export default {
   async fetch(request: Request, env: Env): Promise<Response> {
     if (request.method === "OPTIONS") {
@@ -516,7 +382,11 @@ export default {
             sync: Boolean(env.SYNC_TOKEN),
             authenticated: Boolean(await ownerId(request, env)),
             ai: aiConfigured(env),
-            aiProvider: env.AI_PROVIDER ?? "local",
+            aiProvider: env.AI_PROVIDER ?? "rag",
+            admin: Boolean(env.ADMIN_TOKEN),
+            rag: Boolean(env.DATABASE_URL && env.ADMIN_TOKEN),
+            ragConfigKey: env.RAG_CONFIG_KEY ? "configured" : "admin-token-fallback",
+            adminStudio: "/admin.html",
             tts: Boolean(env.TTS_ENDPOINT),
             time: Date.now(),
           },
@@ -527,6 +397,9 @@ export default {
       }
       if ((request.method === "POST" || request.method === "DELETE") && url.pathname === "/api/session") {
         return await handleSession(request, env);
+      }
+      if (url.pathname.startsWith("/api/rag/") || url.pathname.startsWith("/api/admin/")) {
+        return await handleRagRoutes(request, env, url);
       }
       if (request.method === "POST" && url.pathname === "/api/ai/chat") {
         return await handleAIChat(request, env);

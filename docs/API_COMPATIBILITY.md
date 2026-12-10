@@ -34,11 +34,34 @@ curl -H "Authorization: Bearer $SYNC_TOKEN" -H "X-Owner-Id: local-user" \
   https://example.com/api/health
 ```
 
+## 2a. Neon RAG and Admin Studio API
+
+All `/api/admin/*` requests also require `X-Admin-Request: 1` plus either the HMAC admin cookie or `Authorization: Bearer ADMIN_TOKEN`. All `/api/rag/*` requests require the owner session cookie or a server-to-server `SYNC_TOKEN` bearer token.
+
+| Method | Route | Auth | Purpose |
+| --- | --- | --- | --- |
+| POST/DELETE | `/api/admin/session` | `ADMIN_TOKEN` in body / cookie | Admin Studio login / logout. |
+| GET | `/api/admin/overview` | Admin | Counts, pgvector status, settings, configured providers. |
+| GET/PUT | `/api/admin/settings` | Admin | Inner system prompt and generation settings. |
+| GET | `/api/admin/providers` | Admin | Public provider config; masked key hints only. |
+| PUT/DELETE | `/api/admin/providers/:name` | Admin | Store encrypted API key / remove key. |
+| POST | `/api/admin/corpus` | Admin | Chunk, embed and publish a shared corpus. |
+| GET | `/api/admin/data` | Admin | Recent rows from owner-scoped tables. |
+| POST | `/api/admin/data/delete` | Admin | Delete one whitelisted row. |
+| POST | `/api/admin/data/purge` | Admin | Delete all Neon rows for one owner. |
+| GET | `/api/admin/audit` | Admin | Recent admin actions. |
+| GET | `/api/rag/status` | Owner | Index status, configured providers, shared chunk count. |
+| POST | `/api/rag/index` | Owner | Chunk, embed and upsert private passages. |
+| POST | `/api/rag/query` | Owner | pgvector retrieval + grounded chat answer. |
+| POST | `/api/rag/generate` | Owner | pgvector retrieval + summary/notes/JSON generation. |
+
+`/api/ai/chat` remains for legacy env-configured providers; with `AI_PROVIDER=rag` it returns HTTP 400 and points to `/api/rag/query`. See [RAG_ADMIN_STUDIO.md](RAG_ADMIN_STUDIO.md).
+
 ## 3. Compatibility mapping
 
 | Old capability | New equivalent | Compatibility note |
 | --- | --- | --- |
-| `/api/summarize` GLM summary | `POST /api/ai/chat` with task + excerpts; `AI_PROVIDER=glm` | Broader provider-neutral API; client sends document excerpts, never a key. |
+| `/api/summarize` GLM summary | `POST /api/rag/generate` with task; admin-configured provider key | New default retrieves Neon chunks server-side; legacy `/api/ai/chat` still accepts client excerpts with `AI_PROVIDER=glm`. |
 | `ZAI_API_KEY` / `ZAI_BASE_URL` / `ZAI_MODEL` | `GLM_API_KEY` / `GLM_BASE_URL` / `GLM_MODEL` | Renamed for provider neutrality; set as Worker secrets/vars. |
 | Neon `notes` | `study_notes` + local Dexie `notes` | New schema uses `(owner_id, id)`; old rows are not overwritten. |
 | Neon `vault_items` | `audiobooks`, `audio_chapters`, `audio_chunks` metadata | Binary audio remains local; no cloud blob storage. |
@@ -50,15 +73,17 @@ curl -H "Authorization: Bearer $SYNC_TOKEN" -H "X-Owner-Id: local-user" \
 
 ## 4. Neon schema compatibility
 
-`db/migrations/0001_init.sql` is additive and idempotent. It does not create or alter `users`, `sessions`, `notes`, or `vault_items`. New tables are owner-scoped and use `JSONB` for typed local metadata. If both apps share one Neon database, use a separate schema/database for this app until an explicit data mapping is approved.
+`db/migrations/0001_init.sql` is additive and idempotent. It does not create or alter `users`, `sessions`, `notes`, or `vault_items`. New tables are owner-scoped and use `JSONB` for typed local metadata. `db/migrations/0002_rag_admin.sql` adds the `vector` extension, `rag_documents`, `rag_chunks`, `admin_settings`, `admin_provider_configs`, `admin_audit_log` and `rag_query_log`; `scripts/db-init.mjs` applies both files in order. If both apps share one Neon database, use a separate schema/database for this app until an explicit data mapping is approved.
 
 ## 5. Client compatibility contract
 
 - `src/lib/db/neonSync.ts` expects `/health`, `/session`, `/sync/documents`, `/sync/progress`, `/sync/notes`.
-- `src/lib/ai/serverProvider.ts` expects `{ answer, provider, documentOnly }` or `{ error, localFallback }` with HTTP 501.
+- `src/lib/ai/serverProvider.ts` expects `{ answer, provider, documentOnly }` or `{ error, localFallback }` with HTTP 501 (legacy path).
+- `src/lib/rag/client.ts` expects `{ answer, sources, provider, model, usedSources }` from `/api/rag/query`, `{ text, sources, provider, model, usedSources }` from `/api/rag/generate`, and `RagStatus` from `/api/rag/status`.
+- `src/admin/AdminStudio.tsx` sends `X-Admin-Request: 1` and expects admin endpoints never to return plaintext keys.
 - `src/lib/tts/kokoro.ts` expects raw audio bytes with `Content-Type`; WAV/PCM is preferred.
 - All client requests use `credentials: "include"`; no token is read from localStorage.
-- Health may report `database: true` while `authenticated: false`; sync actions will return 401 until Connect is used.
+- Health may report `database: true` while `authenticated: false`; sync/RAG actions return 401 until Connect is used. Health also reports `admin`, `rag`, `ragConfigKey` and `adminStudio`.
 
 ## 6. Versioning
 

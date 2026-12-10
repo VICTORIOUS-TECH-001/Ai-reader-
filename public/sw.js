@@ -1,4 +1,4 @@
-const CACHE = "fire-counsel-ai-reader-v1";
+const CACHE = "fire-counsel-ai-reader-v2";
 const SHELL = [
   "/",
   "/index.html",
@@ -27,6 +27,9 @@ self.addEventListener("fetch", (event) => {
   const request = event.request;
   const url = new URL(request.url);
   if (request.method !== "GET" || url.origin !== self.location.origin || url.pathname.startsWith("/api/")) return;
+  // The Admin Studio is a separate, always-online HTML entry point. Never
+  // serve it from the reader's offline shell cache.
+  if (url.pathname === "/admin.html" || url.pathname.startsWith("/admin/")) return;
 
   if (request.mode === "navigate") {
     event.respondWith(
