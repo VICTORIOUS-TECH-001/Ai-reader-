@@ -20,7 +20,7 @@ This notice covers direct dependencies, studied reference projects, and optional
 
 ## Development dependencies
 
-`@cloudflare/workers-types` 4.20241112.0 (MIT OR Apache-2.0), `@eslint/js` 9.13.0 (MIT), `@testing-library/jest-dom` 6.6.3 (MIT), `@testing-library/react` 16.0.1 (MIT), `@types/node` 22.20.7 (MIT), `@types/react` 18.3.32 (MIT), `@types/react-dom` 18.3.7 (MIT), `@vitejs/plugin-react` 4.7.0 (MIT), `autoprefixer` 10.7.1 (MIT), `eslint` 9.13.0 (MIT), `fake-indexeddb` 6.0.0 (Apache-2.0), `globals` 15.11.0 (MIT), `jsdom` 25.0.1 (MIT), `postcss` 8.5.34 (MIT), `tailwindcss` 3.4.19 (MIT), `typescript` 5.9.3 (Apache-2.0), `typescript-eslint` 8.11.0 (MIT), `vite` 5.4.21 (MIT), `vitest` 2.1.9 (MIT), `wrangler` 3.83.0 (MIT OR Apache-2.0).
+`@cloudflare/workers-types` 4.20241112.0 (MIT OR Apache-2.0), `@eslint/js` 9.13.0 (MIT), `@testing-library/jest-dom` 6.6.3 (MIT), `@testing-library/react` 16.0.1 (MIT), `@types/node` 22.20.7 (MIT), `@types/react` 18.3.32 (MIT), `@types/react-dom` 18.3.7 (MIT), `@vitejs/plugin-react` 4.7.0 (MIT), `autoprefixer` 10.7.1 (MIT), `eslint` 9.13.0 (MIT), `fake-indexeddb` 6.0.0 (Apache-2.0), `globals` 15.11.0 (MIT), `jsdom` 25.0.1 (MIT), `postcss` 8.5.34 (MIT), `tailwindcss` 3.4.19 (MIT), `typescript` 5.9.3 (Apache-2.0), `typescript-eslint` 8.11.0 (MIT), `vite` 5.4.21 (MIT), `vitest` 2.1.9 (MIT), `wrangler` 4.172.1 (MIT OR Apache-2.0).
 
 Versions reflect `npm ci` in this workspace on 2026-12-09; `package-lock.json` is authoritative.
 

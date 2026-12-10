@@ -99,4 +99,27 @@ This list is generated from `git status --short --untracked-files=all` before th
 ?? wrangler.toml
 ```
 
+## Cloudflare Workers Builds follow-up
+
+Additional changes after PR #1, in response to the supplied Workers Builds failure screenshot:
+
+```text
+ M .github/workflows/ci.yml
+?? .nvmrc
+ M README.md
+ M THIRD_PARTY_NOTICES.md
+ M docs/CHANGED_FILES.md
+?? docs/CLOUDFLARE_BUILDS.md
+ M docs/DEPENDENCY_AUDIT.md
+ M docs/KNOWN_LIMITATIONS.md
+ M docs/RISK_LIST.md
+ M docs/SETUP_DEPLOYMENT.md
+ M docs/VERIFICATION.md
+ M package-lock.json
+ M package.json
+ M wrangler.toml
+```
+
+The authoritative diff for the whole branch remains `git diff --name-status 245a8ba..HEAD`.
+
 Ignored build/install artifacts: `dist/`, `node_modules/`, `.wrangler/`, local env files.

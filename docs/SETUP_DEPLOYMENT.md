@@ -2,7 +2,7 @@
 
 ## 1. Local app (no server required)
 
-Requirements: Node 20+ (verified on Node 22.22.3), npm 10+.
+Requirements: Node 22.12+ (verified on Node 22.22.3; see `.nvmrc`), npm 10+. Node 22.12.0 is the minimum for Wrangler 4.
 
 ```bash
 npm ci
@@ -21,7 +21,7 @@ cp worker/.dev.vars.example worker/.dev.vars
 npm run worker:dev
 ```
 
-`wrangler.toml` uses `worker/index.ts`, `nodejs_compat`, and non-secret vars only. For production use `wrangler secret put NAME` for every secret:
+`wrangler.toml` uses `worker/index.ts`, `nodejs_compat`, non-secret vars, and serves the Vite build from `dist/` through `[assets]`. `/api/*` is routed to the Worker first; other paths are served as static assets with SPA fallback. For production use `wrangler secret put NAME` for every secret:
 
 ```bash
 wrangler secret put DATABASE_URL
@@ -72,9 +72,22 @@ Recommended Cloudflare Pages configuration:
 - Node version: `22`
 - Environment variables: only non-secret `VITE_API_BASE_URL=/api`, `VITE_AI_MODE`, `VITE_TTS_MODE`, `VITE_DICTIONARY_API`, `VITE_OLLAMA_BASE_URL`/`VITE_OLLAMA_MODEL` if needed.
 
+### Cloudflare Workers Builds (single Worker + assets)
+
+The repository also supports deploying the frontend and API as one Worker with static assets. This is the model used by Workers Builds:
+
+- Build command: `npm ci && npm run build`
+- Production deploy command: `npx wrangler deploy` (or `npm run worker:deploy`)
+- Non-production preview command: `npx wrangler preview` (or `npm run worker:preview`)
+- Node version: `22` or `24` (`.nvmrc` pins `22`)
+
+`wrangler.toml` already sets `assets.directory = "./dist"`, `not_found_handling = "single-page-application"`, and `run_worker_first = ["/api/*", "/api"]`. `public/_headers` is copied to `dist/_headers` and is supported by Workers static assets. If the build fails with `The name in 'wrangler.toml' ... must match the name of your Worker`, follow [CLOUDFLARE_BUILDS.md](CLOUDFLARE_BUILDS.md); that message often means a stale `WRANGLER_CI_MATCH_TAG` or an old Wrangler, not just a name typo.
+
 ## 6. Routing `/api` to the Worker
 
-For cookie-based sync, route the Worker on the **same site** as Pages:
+If you deploy through Workers Builds with `[assets]` (section 5), the frontend and `/api/*` are already on the same Worker/origin; no extra route is needed. Keep `VITE_API_BASE_URL=/api` and set `ALLOWED_ORIGIN` to the production origin.
+
+If you deploy the frontend to Cloudflare Pages separately, route the Worker on the **same site** as Pages:
 
 ```bash
 npm run worker:deploy
@@ -84,7 +97,7 @@ Then add a Cloudflare route such as `example.com/api/*` to the deployed Worker a
 
 ## 7. Security headers and PWA
 
-- `index.html` includes a CSP meta tag; `public/_headers` sets the response CSP and `X-Content-Type-Options`, `Referrer-Policy`, `Permissions-Policy`, `Cross-Origin-Resource-Policy`.
+- `index.html` includes a CSP meta tag; `public/_headers` sets the response CSP and `X-Content-Type-Options`, `Referrer-Policy`, `Permissions-Policy`, `Cross-Origin-Resource-Policy`. Vite copies it to `dist/_headers`, where both Cloudflare Pages and Workers static assets apply it.
 - `frame-ancestors` and `X-Frame-Options` are intentionally omitted to avoid breaking preview/embedding environments; add them only after reviewing your hosting/iframe policy.
 - COOP/COEP are not forced. Browser SpeechSynthesis and the current server TTS adapter do not need cross-origin isolation. If adding an in-browser WebGPU model worker, revisit headers and model download consent.
 - `manifest.webmanifest` and `sw.js` cache the app shell/brand assets. API calls are never cached by the service worker. Increment `CACHE` in `sw.js` when releasing new shell assets.
@@ -103,3 +116,4 @@ Settings → Local data & backup → choose whether to include original files/ca
 | Dictionary lookup fails | Save the word manually; cached definitions and FSRS reviews still work offline. |
 | Pulled document shows missing source | Re-import the original file; only metadata is synced. |
 | PDF has no selectable text | It is likely scanned; OCR is not bundled. |
+| Workers Build fails with a Wrangler name/tag mismatch | See [CLOUDFLARE_BUILDS.md](CLOUDFLARE_BUILDS.md): reconcile the dashboard Worker name, reconnect Git after a Worker rename/recreate, and use Wrangler 4 with the correct deploy/preview commands. |
