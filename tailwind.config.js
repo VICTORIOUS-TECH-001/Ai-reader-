@@ -5,28 +5,25 @@ export default {
   theme: {
     extend: {
       colors: {
-        // Fire Counsel palette — deep AI-space foundation with molten orange accent.
+        // Fire Counsel palette sampled from the supplied logo / dark AI background.
         counsel: {
-          // base surfaces (dark AI background)
-          void: "#05060a",
-          abyss: "#0a0c14",
-          ink: "#0f1220",
-          slate: "#161a2b",
-          panel: "#1b2034",
-          line: "#2a3047",
-          // text
-          mist: "#e7e9f0",
-          ash: "#aab2c8",
-          muted: "#6b748f",
-          // molten orange accent
-          ember: "#ff6a1a",
-          flame: "#ff8c3a",
-          glow: "#ffae6b",
-          spark: "#ffd9b0",
-          // semantic
-          good: "#36d399",
-          warn: "#fbbf24",
-          bad: "#f87171",
+          void: "#0B080A",
+          abyss: "#0C0A0B",
+          ink: "#151014",
+          slate: "#211716",
+          panel: "#2A1D19",
+          line: "#4A3026",
+          mist: "#F4EBE7",
+          ash: "#C9B4AC",
+          muted: "#927A72",
+          ember: "#FB5A17",
+          flame: "#EF6C1B",
+          glow: "#FF9E2F",
+          spark: "#FFD262",
+          good: "#53D39B",
+          warn: "#FBBF24",
+          bad: "#F87171",
+          info: "#7AA7FF",
         },
       },
       fontFamily: {
@@ -35,26 +32,31 @@ export default {
         mono: ["JetBrains Mono", "SFMono-Regular", "Menlo", "monospace"],
       },
       boxShadow: {
-        ember: "0 0 0 1px rgba(255,106,26,0.35), 0 8px 30px -8px rgba(255,106,26,0.35)",
-        panel: "0 10px 40px -12px rgba(0,0,0,0.6)",
+        ember: "0 0 0 1px rgba(251,90,23,0.35), 0 10px 34px -10px rgba(251,90,23,0.45)",
+        panel: "0 12px 44px -14px rgba(0,0,0,0.75)",
       },
       backgroundImage: {
-        "ai-grid":
-          "radial-gradient(circle at 20% 10%, rgba(255,106,26,0.10), transparent 40%), radial-gradient(circle at 80% 90%, rgba(120,90,255,0.08), transparent 45%), linear-gradient(180deg,#05060a,#0a0c14)",
+        "ai": "url('/brand/dark-ai-background.jpg')",
+        "ember": "linear-gradient(135deg, #FB5A17, #FF9E2F)",
       },
       keyframes: {
         emberpulse: {
-          "0%,100%": { opacity: "0.6" },
+          "0%,100%": { opacity: "0.55" },
           "50%": { opacity: "1" },
         },
         rise: {
           "0%": { transform: "translateY(6px)", opacity: "0" },
           "100%": { transform: "translateY(0)", opacity: "1" },
         },
+        shimmer: {
+          "0%": { backgroundPosition: "0% 50%" },
+          "100%": { backgroundPosition: "100% 50%" },
+        },
       },
       animation: {
         emberpulse: "emberpulse 2.4s ease-in-out infinite",
-        rise: "rise 0.25s ease-out",
+        rise: "rise 0.24s ease-out",
+        shimmer: "shimmer 3s linear infinite",
       },
     },
   },

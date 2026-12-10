@@ -1,0 +1,27 @@
+{
+  "name": "Fire Counsel AI Reader",
+  "short_name": "FC Reader",
+  "description": "Read, listen, annotate, understand, remember, and test yourself — local-first.",
+  "id": "/",
+  "start_url": "/",
+  "scope": "/",
+  "display": "standalone",
+  "orientation": "any",
+  "background_color": "#0B080A",
+  "theme_color": "#FB5A17",
+  "categories": ["education", "productivity", "books"],
+  "icons": [
+    {
+      "src": "/brand/fire-counsel-192.png",
+      "sizes": "192x192",
+      "type": "image/png",
+      "purpose": "any maskable"
+    },
+    {
+      "src": "/brand/fire-counsel-512.png",
+      "sizes": "512x512",
+      "type": "image/png",
+      "purpose": "any maskable"
+    }
+  ]
+}

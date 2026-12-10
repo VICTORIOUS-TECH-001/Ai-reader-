@@ -2,9 +2,6 @@ import { defineConfig } from "vite";
 import react from "@vitejs/plugin-react";
 import path from "node:path";
 
-// Fire Counsel Reader — Vite config.
-// Local-first build: heavy inference (Kokoro) runs in the browser via WASM/WebGPU,
-// so the only server-side piece is an OPTIONAL Neon sync adapter (env-gated).
 export default defineConfig({
   plugins: [react()],
   resolve: {
@@ -20,9 +17,19 @@ export default defineConfig({
     chunkSizeWarningLimit: 4000,
   },
   server: {
-    port: 5173,
     host: "0.0.0.0",
-    // Unconditionally allow proxied preview hosts (e2b live preview).
-    allowedHosts: true,
+    port: 5173,
+    allowedHosts: [".e2b.app"],
+    proxy: {
+      "/api": {
+        target: "http://127.0.0.1:8787",
+        changeOrigin: true,
+      },
+    },
+  },
+  preview: {
+    host: "0.0.0.0",
+    port: 4173,
+    allowedHosts: [".e2b.app"],
   },
 });

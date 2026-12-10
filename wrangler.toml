@@ -1,0 +1,10 @@
+name = "fire-counsel-ai-reader-api"
+main = "worker/index.ts"
+compatibility_date = "2024-11-12"
+compatibility_flags = ["nodejs_compat"]
+workers_dev = true
+
+# Non-secret defaults only. Set secrets with `wrangler secret put NAME`.
+[vars]
+AI_PROVIDER = "local"
+ALLOWED_ORIGIN = ""
