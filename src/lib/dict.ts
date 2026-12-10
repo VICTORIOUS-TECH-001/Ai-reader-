@@ -68,6 +68,7 @@ export async function lookupWord(
     if (options.signal?.aborted) throw error;
     throw new Error(
       `Dictionary unavailable: ${error instanceof Error ? error.message : String(error)}. You can still save the word to vocabulary for later.`,
+      { cause: error },
     );
   } finally {
     clearTimeout(timeout);

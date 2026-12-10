@@ -1,16 +1,16 @@
 # Verification results
 
-Performed locally on 2026-12-09 (UTC) in `/home/user/Ai-reader-` on Node `v22.22.3` / npm `10.9.8`, after the Cloudflare Workers Builds follow-up (Wrangler 4, Worker static assets, Node engine pin). These are actual command outputs, not estimates.
+Performed locally on 2026-12-09 (UTC) in `/home/user/Ai-reader-` on Node `v22.22.3` / npm `10.9.8`, after the Cloudflare Workers Builds follow-up and the dependency/deprecation-warning cleanup. These are actual command outputs, not estimates.
 
 ## 1. Clean install
 
 ```text
 npm ci --no-audit --no-fund
-added 453 packages in 12s
+added 418 packages in 10s
 EXIT 0
 ```
 
-Warnings shown: `whatwg-encoding@3.1.1`, `node-domexception@1.0.0`, and `eslint@9.13.0` are deprecated. They do not fail the install.
+A second `npm ci` was piped through `grep -i deprecated`; output was `NONE`. The earlier `whatwg-encoding@3.1.1`, `node-domexception@1.0.0`, `eslint@9.13.0`, `sourcemap-codec`, and `rollup-plugin-inject` warnings are gone after upgrading jsdom, ESLint, Vite, Vitest, typescript-eslint and Wrangler, plus `overrides` for `esbuild@0.28.2` and `formdata-node@6.0.3`.
 
 ## 2. Lint
 
@@ -19,6 +19,8 @@ npm run lint
 > eslint . --max-warnings 0
 EXIT 0 — no errors or warnings
 ```
+
+ESLint 10 introduced two new rules that were fixed in source: `preserve-caught-error` in `src/lib/dict.ts` (attach `{ cause: error }`) and `no-useless-assignment` in `src/lib/pdf/pdfEngine.ts` (remove an unused initializer). GitHub Actions was also moved to `actions/checkout@v7.0.1` / `actions/setup-node@v7.2.0`, which use the Node 24 action runtime and remove the "Node.js 20 is deprecated" annotation.
 
 ## 3. TypeScript
 
@@ -33,31 +35,32 @@ The browser app, Vite/Node config, and Cloudflare Worker are type-checked.
 ## 4. Tests
 
 ```text
-npm test -- --reporter=basic
-RUN v2.1.9
-✓ src/lib/__tests__/core.test.tsx (12 tests) 240ms
+npm test
+RUN v5.1.2
+✓ src/lib/__tests__/core.test.tsx (12 tests) 375ms
 Test Files 1 passed (1)
 Tests 12 passed (12)
-Duration 1.84s
+Duration 2.20s
 EXIT 0
 ```
 
 Covered: line-wrap repair, abbreviation-aware sentence splitting, tokenization/ORP/punctuation pauses, bounded deterministic chunking, SHA-256, ts-fsrs scheduling, WAV header, TXT import with IndexedDB binary asset, shared document session chunks/full text, duplicate Replace / Keep both, grounded local AI citations, local quiz generation, and a jsdom render of the application shell/navigation.
 
-The test run prints `Warning: Please use the legacy build in Node.js environments.` from importing PDF.js in jsdom; this is a Node/jsdom capability notice, not a browser runtime failure.
+Vitest 5 removed the old `basic` reporter; use the default reporter (as CI does) or `--reporter=default`. The test run still prints `Warning: Please use the legacy build in Node.js environments.` from importing PDF.js in jsdom; this is a Node/jsdom capability notice, not a browser runtime failure.
 
 ## 5. Production build
 
 ```text
 npm run build
 > npm run typecheck && vite build
-✓ 1638 modules transformed
+vite v7.3.8 building client environment for production...
+✓ 1634 modules transformed
 dist/index.html                                   1.31 kB │ gzip:   0.65 kB
 dist/assets/cursor-editorTextHighlight-*.svg      5.40 kB │ gzip:   2.15 kB
 dist/assets/pdf.worker.min-*.mjs             1,375.84 kB
-dist/assets/index-*.css                        140.42 kB │ gzip:  29.22 kB
-dist/assets/index-*.js                         959.26 kB │ gzip: 291.03 kB
-✓ built in 5.69s
+dist/assets/index-*.css                        140.34 kB │ gzip:  29.21 kB
+dist/assets/index-*.js                         952.94 kB │ gzip: 291.63 kB
+✓ built in 5.29s
 EXIT 0
 ```
 
@@ -69,9 +72,13 @@ No Rollup warnings. `dist/_headers` (648 bytes) is present after the build. Chun
 npm audit --omit=dev
 found 0 vulnerabilities
 EXIT 0
+
+npm audit
+found 0 vulnerabilities
+EXIT 0
 ```
 
-Initial `dompurify@3.1.7` had one high-severity production advisory group; upgrading to `3.5.1` cleared it. See [DEPENDENCY_AUDIT.md](DEPENDENCY_AUDIT.md). A full `npm audit` including dev dependencies reports pre-existing advisories in the ESLint/Vitest/Vite toolchain; the production audit is the release gate used here.
+Earlier dev-only advisories in `@eslint/plugin-kit`, `@vitest/mocker`, `esbuild`, `minimatch`, and `tinypool` were resolved by the toolchain upgrade and the two `overrides`. See [DEPENDENCY_AUDIT.md](DEPENDENCY_AUDIT.md).
 
 ## 7. Wrangler 4 dry run
 

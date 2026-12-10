@@ -79,7 +79,7 @@ Copy `.env.example` and `worker/.dev.vars.example`. Only non-secret `VITE_*` val
 
 ## Verification
 
-Actual local results are recorded in [docs/VERIFICATION.md](docs/VERIFICATION.md), including a Wrangler 4 `deploy --dry-run` that parses the config and reads `dist/` assets. No screenshots, production deployment, uptime or performance claims are fabricated. `npm audit --omit=dev` currently reports zero production vulnerabilities after the DOMPurify upgrade; see [docs/DEPENDENCY_AUDIT.md](docs/DEPENDENCY_AUDIT.md).
+Actual local results are recorded in [docs/VERIFICATION.md](docs/VERIFICATION.md), including a Wrangler 4 `deploy --dry-run`, a clean `npm ci` with no deprecation warnings, and a clean full dependency audit. No screenshots, production deployment, uptime or performance claims are fabricated. See [docs/DEPENDENCY_AUDIT.md](docs/DEPENDENCY_AUDIT.md).
 
 ## Third-party and reference projects
 

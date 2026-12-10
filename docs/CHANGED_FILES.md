@@ -122,4 +122,23 @@ Additional changes after PR #1, in response to the supplied Workers Builds failu
 
 The authoritative diff for the whole branch remains `git diff --name-status 245a8ba..HEAD`.
 
+## Dependency / deprecation-warning cleanup
+
+Additional changes to remove the npm deprecation warnings and GitHub Actions Node 20 annotation shown in the later screenshot:
+
+```text
+ M .github/workflows/ci.yml
+ M README.md
+ M THIRD_PARTY_NOTICES.md
+ M docs/CHANGED_FILES.md
+ M docs/DEPENDENCY_AUDIT.md
+ M docs/VERIFICATION.md
+ M package-lock.json
+ M package.json
+ M src/lib/dict.ts
+ M src/lib/pdf/pdfEngine.ts
+```
+
+Toolchain: ESLint 10.16.0, typescript-eslint 8.75.0, Vite 7.3.8, Vitest 5.1.2, jsdom 28.1.0; `overrides` for `esbuild@0.28.2` and `formdata-node@6.0.3`; `actions/checkout@v7.0.1` and `actions/setup-node@v7.2.0`.
+
 Ignored build/install artifacts: `dist/`, `node_modules/`, `.wrangler/`, local env files.
