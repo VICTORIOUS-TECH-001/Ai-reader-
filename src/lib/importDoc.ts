@@ -309,6 +309,16 @@ function makeDocument(
     pageText: content.pageText,
     toc: content.toc,
     cover: content.cover,
+    favorites: false,
+    toRead: false,
+    haveRead: false,
+    authors: (content.metadata.author as string | undefined)
+      ? [(content.metadata.author as string)]
+      : [],
+    series: (content.metadata.series as string | undefined) ?? "",
+    seriesIndex: content.metadata.seriesIndex as number | undefined,
+    folder: undefined,
+    collectionIds: [],
   };
 }
 

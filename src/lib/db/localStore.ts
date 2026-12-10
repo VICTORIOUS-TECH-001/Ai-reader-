@@ -5,7 +5,10 @@ import type {
   AudioChunk,
   Audiobook,
   Bookmark,
+  Collection,
+  CollectionMembership,
   Flashcard,
+  LibraryStats,
   Quiz,
   QuizAttempt,
   ReadingSession,
@@ -19,6 +22,12 @@ export const defaultPreferences = (): UserPreferences => ({
   id: "default",
   theme: "dark",
   readerTheme: "dark",
+  readerColorMode: "night",
+  textDirection: "ltr",
+  twoPageLandscape: false,
+  singleColumn: false,
+  pageScaling: "fit",
+  pageScaleCustom: 1,
   fontSize: 18,
   lineHeight: 1.7,
   fontFamily: "serif",
@@ -27,7 +36,7 @@ export const defaultPreferences = (): UserPreferences => ({
   ttsSpeed: 1,
   ttsVoice: "",
   strictDocumentOnly: true,
-  aiMode: "server",
+  aiMode: "rag",
   ttsMode: "browser",
   autoSync: false,
   reduceMotion: false,
@@ -236,6 +245,104 @@ export async function putReadingSession(item: ReadingSession): Promise<void> {
 export async function listReadingSessions(): Promise<ReadingSession[]> {
   const all = (await db.readingSessions.toArray()) as WithOwner<ReadingSession>[];
   return all.filter((item) => item.ownerId === ownerId() || !item.ownerId);
+}
+
+export async function listCollections(): Promise<Collection[]> {
+  return (await db.collections.toArray()) as WithOwner<Collection>[];
+}
+
+export async function getCollection(id: string): Promise<Collection | undefined> {
+  return db.collections.get(id);
+}
+
+export async function createCollection(collection: Collection): Promise<void> {
+  await db.collections.put(scoped({ ...collection, createdAt: Date.now(), updatedAt: Date.now() }));
+}
+
+export async function updateCollection(collection: Collection): Promise<void> {
+  await db.collections.put(scoped({ ...collection, updatedAt: Date.now() }));
+}
+
+export async function deleteCollection(id: string): Promise<void> {
+  await db.transaction("rw", [db.collections, db.collectionMemberships], async () => {
+    await db.collections.delete(id);
+    await db.collectionMemberships.where("collectionId").equals(id).delete();
+  });
+}
+
+export async function listCollectionMemberships(collectionId: string): Promise<CollectionMembership[]> {
+  return (await db.collectionMemberships.where("collectionId").equals(collectionId).toArray()) as CollectionMembership[];
+}
+
+export async function addToCollection(collectionId: string, documentId: string): Promise<void> {
+  const existing = await db.collectionMemberships.where({ collectionId, documentId }).first();
+  if (!existing) {
+    await db.collectionMemberships.put(scoped({ collectionId, documentId, addedAt: Date.now() }));
+  }
+}
+
+export async function removeFromCollection(collectionId: string, documentId: string): Promise<void> {
+  await db.collectionMemberships.where({ collectionId, documentId }).delete();
+}
+
+export async function updateDocumentLibraryFields(
+  doc: StoredDocument,
+  patch: {
+    favorites?: boolean;
+    toRead?: boolean;
+    haveRead?: boolean;
+    authors?: string[];
+    series?: string;
+    seriesIndex?: number;
+    folder?: string;
+    collectionIds?: string[];
+  },
+): Promise<void> {
+  await putDocument({
+    ...doc,
+    favorites: patch.favorites ?? doc.favorites,
+    toRead: patch.toRead ?? doc.toRead,
+    haveRead: patch.haveRead ?? doc.haveRead,
+    authors: patch.authors ?? doc.authors,
+    series: patch.series ?? doc.series,
+    seriesIndex: patch.seriesIndex ?? doc.seriesIndex,
+    folder: patch.folder ?? doc.folder,
+    collectionIds: patch.collectionIds ?? doc.collectionIds,
+    updatedAt: Date.now(),
+  });
+}
+
+export async function getLibraryStats(): Promise<LibraryStats> {
+  const docs = (await db.documents.where("ownerId").equals(ownerId()).toArray()) as StoredDocument[];
+  const collections = await listCollections();
+  const active = docs.filter((doc) => !doc.deletedAt);
+  const inTrash = docs.filter((doc) => doc.deletedAt);
+  const read = active.filter((doc) => doc.haveRead);
+  const toRead = active.filter((doc) => doc.toRead);
+  const favorite = active.filter((doc) => doc.favorites);
+  const byFormat: Record<string, number> = {};
+  const byAuthor: Record<string, number> = {};
+  const bySeries: Record<string, number> = {};
+  for (const doc of active) {
+    byFormat[doc.format] = (byFormat[doc.format] ?? 0) + 1;
+    for (const author of doc.authors) {
+      const key = author.trim().toLowerCase();
+      if (key) byAuthor[key] = (byAuthor[key] ?? 0) + 1;
+    }
+    if (doc.series) bySeries[doc.series] = (bySeries[doc.series] ?? 0) + 1;
+  }
+  if (inTrash.length) byFormat["trash"] = inTrash.length;
+  return {
+    total: active.length,
+    inTrash: inTrash.length,
+    read: read.length,
+    toRead: toRead.length,
+    favorite: favorite.length,
+    byFormat,
+    byAuthor,
+    bySeries,
+    collections: collections.length,
+  };
 }
 
 export async function getMeta<T>(key: string): Promise<T | undefined> {
