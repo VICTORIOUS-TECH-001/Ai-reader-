@@ -370,7 +370,7 @@ export interface Audiobook {
   completedChunks: number;
   outputFormat?: "wav" | "mp3" | "m4b";
   manifest?: AudioManifest;
-  mode?: "browser" | "server";
+  mode?: "browser" | "server" | "kokoro";
   speed?: number;
   createdAt: number;
   updatedAt: number;
@@ -409,7 +409,7 @@ export interface UserPreferences {
   ttsVoice: string;
   strictDocumentOnly: boolean;
   aiMode: "local" | "server" | "ollama" | "rag";
-  ttsMode: "browser" | "server";
+  ttsMode: "browser" | "server" | "kokoro";
   autoSync: boolean;
   reduceMotion: boolean;
   dailyGoalMinutes: number;

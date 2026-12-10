@@ -1,4 +1,4 @@
-export type TTSMode = "browser" | "server";
+export type TTSMode = "browser" | "server" | "kokoro";
 
 export interface TTSOptions {
   voiceId: string;
