@@ -1,0 +1,65 @@
+# API and database compatibility plan
+
+## 1. Old application observations
+
+The inspected `VICTORIOUS-TECH-001/aipdfreader` source is a Next.js 16 app with:
+
+- `/api/summarize`: server-side GLM proxy using `ZAI_API_KEY`, default `glm-4.5-flash`, `ZAI_BASE_URL`, `ZAI_MODEL`.
+- Neon schema: `users`, `sessions`, `notes`, `vault_items`.
+- scrypt password hashing, opaque session cookies, cloud sync with local/offline fallback.
+- Web Speech read aloud, RSVP, Smart Notes, Listen Vault.
+
+This repository does **not** import that Next.js code or connect to those tables by default.
+
+## 2. New Worker API
+
+All routes are same-origin `/api/*` when deployed behind Cloudflare Pages. Responses are JSON unless noted, include CORS headers from an allowlist, `Cache-Control: no-store`, `X-Content-Type-Options`, and `Referrer-Policy`.
+
+| Method | Route | Auth | Purpose |
+| --- | --- | --- | --- |
+| GET | `/api/health` | Optional | Reports Worker, database, sync-session, AI and TTS configuration. Does not return secrets. |
+| POST | `/api/session` | `SYNC_TOKEN` in body | Exchange runtime token for HMAC-signed HttpOnly cookie (`owner.exp.signature`). |
+| DELETE | `/api/session` | None | Clear session cookie. |
+| POST | `/api/ai/chat` | Signed session or CLI bearer token | Document-grounded GLM / OpenAI-compatible / Ollama proxy. Returns `answer`, `provider`, `documentOnly`. |
+| POST | `/api/tts/synthesize` | Signed session or CLI bearer token | Proxy to operator `TTS_ENDPOINT`; returns audio bytes. |
+| POST | `/api/sync/documents` | Owner session | Upsert owner-scoped document metadata (max 500). |
+| GET | `/api/sync/documents?since=` | Owner session | Pull metadata rows newer than timestamp (max 500). |
+| PUT | `/api/sync/progress` | Owner session | Upsert reading progress. |
+| POST | `/api/sync/notes` | Owner session | Upsert study note text (max 500). |
+
+CLI example (server-to-server only; token is a server secret):
+
+```bash
+curl -H "Authorization: Bearer $SYNC_TOKEN" -H "X-Owner-Id: local-user" \
+  https://example.com/api/health
+```
+
+## 3. Compatibility mapping
+
+| Old capability | New equivalent | Compatibility note |
+| --- | --- | --- |
+| `/api/summarize` GLM summary | `POST /api/ai/chat` with task + excerpts; `AI_PROVIDER=glm` | Broader provider-neutral API; client sends document excerpts, never a key. |
+| `ZAI_API_KEY` / `ZAI_BASE_URL` / `ZAI_MODEL` | `GLM_API_KEY` / `GLM_BASE_URL` / `GLM_MODEL` | Renamed for provider neutrality; set as Worker secrets/vars. |
+| Neon `notes` | `study_notes` + local Dexie `notes` | New schema uses `(owner_id, id)`; old rows are not overwritten. |
+| Neon `vault_items` | `audiobooks`, `audio_chapters`, `audio_chunks` metadata | Binary audio remains local; no cloud blob storage. |
+| Neon `users`/`sessions` | Local `ownerId` + signed Worker session cookie | No password database in this app; no automatic account migration. |
+| Web Speech read aloud | `SpeechSynthesisProvider` + `Read Aloud` / Listen Vault | Preserved; now chunked/resumable with manifest. |
+| RSVP speed reading | `SpeedView` | Preserved with session history. |
+| Smart Notes | `NotesView` / `StudyView` / `AIView` | Preserved with source-grounded generation. |
+| Listen Vault | `ListenView` | Preserved with retry/cache/export boundaries. |
+
+## 4. Neon schema compatibility
+
+`db/migrations/0001_init.sql` is additive and idempotent. It does not create or alter `users`, `sessions`, `notes`, or `vault_items`. New tables are owner-scoped and use `JSONB` for typed local metadata. If both apps share one Neon database, use a separate schema/database for this app until an explicit data mapping is approved.
+
+## 5. Client compatibility contract
+
+- `src/lib/db/neonSync.ts` expects `/health`, `/session`, `/sync/documents`, `/sync/progress`, `/sync/notes`.
+- `src/lib/ai/serverProvider.ts` expects `{ answer, provider, documentOnly }` or `{ error, localFallback }` with HTTP 501.
+- `src/lib/tts/kokoro.ts` expects raw audio bytes with `Content-Type`; WAV/PCM is preferred.
+- All client requests use `credentials: "include"`; no token is read from localStorage.
+- Health may report `database: true` while `authenticated: false`; sync actions will return 401 until Connect is used.
+
+## 6. Versioning
+
+The API has no URL version prefix yet. Any breaking response change should add `/api/v2/*` or a negotiated `X-API-Version` header. Neon migrations are numbered; Dexie versions are declared in `src/lib/db/schema.ts`.

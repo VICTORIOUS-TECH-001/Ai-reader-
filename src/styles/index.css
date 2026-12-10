@@ -1,0 +1,348 @@
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+@layer base {
+  :root {
+    color-scheme: dark;
+    --app-bg: #0b080a;
+    --surface: #151014;
+    --surface-2: #211716;
+    --surface-3: #2a1d19;
+    --line: #4a3026;
+    --text: #f4ebe7;
+    --muted: #a08b83;
+    --accent: #fb5a17;
+    --accent-2: #ff9e2f;
+  }
+  :root[data-theme="light"] {
+    color-scheme: light;
+    --app-bg: #f7f2ee;
+    --surface: #fffaf7;
+    --surface-2: #f3e7df;
+    --surface-3: #ead7cb;
+    --line: #d9b8a5;
+    --text: #211512;
+    --muted: #725b52;
+    --accent: #d9480f;
+    --accent-2: #ef6c1b;
+  }
+  :root[data-theme="sepia"] {
+    color-scheme: light;
+    --app-bg: #f0e2c8;
+    --surface: #fbf2dc;
+    --surface-2: #ead7b3;
+    --surface-3: #dcc295;
+    --line: #b99c6d;
+    --text: #332815;
+    --muted: #745f3d;
+    --accent: #c65b12;
+    --accent-2: #e07b1a;
+  }
+  :root[data-theme="contrast"] {
+    color-scheme: dark;
+    --app-bg: #000000;
+    --surface: #0a0a0a;
+    --surface-2: #141414;
+    --surface-3: #202020;
+    --line: #ffffff;
+    --text: #ffffff;
+    --muted: #d0d0d0;
+    --accent: #ffb000;
+    --accent-2: #ffe066;
+  }
+
+  html,
+  body,
+  #root {
+    height: 100%;
+  }
+  body {
+    margin: 0;
+    background: var(--app-bg);
+    color: var(--text);
+    font-family: Inter, system-ui, "Segoe UI", Roboto, sans-serif;
+    -webkit-font-smoothing: antialiased;
+    overscroll-behavior: none;
+  }
+  *:focus-visible {
+    outline: 2px solid var(--accent);
+    outline-offset: 2px;
+  }
+  ::selection {
+    background: rgba(251, 90, 23, 0.35);
+    color: var(--text);
+  }
+  ::-webkit-scrollbar {
+    width: 10px;
+    height: 10px;
+  }
+  ::-webkit-scrollbar-track {
+    background: transparent;
+  }
+  ::-webkit-scrollbar-thumb {
+    background: var(--surface-3);
+    border: 2px solid transparent;
+    border-radius: 999px;
+    background-clip: padding-box;
+  }
+  ::-webkit-scrollbar-thumb:hover {
+    background: var(--accent);
+    background-clip: padding-box;
+  }
+}
+
+@layer components {
+  .bg-ai {
+    background-color: #0b080a;
+    background-image:
+      radial-gradient(circle at 12% 6%, rgba(251, 90, 23, 0.18), transparent 34%),
+      radial-gradient(circle at 88% 92%, rgba(255, 158, 47, 0.1), transparent 40%),
+      linear-gradient(180deg, rgba(11, 8, 10, 0.84), rgba(11, 8, 10, 0.96)),
+      url("/brand/dark-ai-background.jpg");
+    background-size: cover;
+    background-position: center;
+    background-attachment: fixed;
+  }
+  .panel {
+    @apply rounded-xl border backdrop-blur;
+    background: color-mix(in srgb, var(--surface) 88%, transparent);
+    border-color: color-mix(in srgb, var(--line) 80%, transparent);
+  }
+  .card {
+    @apply rounded-xl border;
+    background: color-mix(in srgb, var(--surface-2) 76%, transparent);
+    border-color: color-mix(in srgb, var(--line) 75%, transparent);
+  }
+  .btn {
+    @apply inline-flex items-center justify-center gap-2 rounded-lg px-3 py-2 text-sm font-medium transition disabled:cursor-not-allowed disabled:opacity-40;
+    background: var(--surface-2);
+    color: var(--text);
+    border: 1px solid var(--line);
+  }
+  .btn:hover:not(:disabled) {
+    border-color: var(--accent);
+    background: var(--surface-3);
+  }
+  .btn-primary {
+    @apply border-transparent text-black;
+    background: linear-gradient(135deg, var(--accent), var(--accent-2));
+  }
+  .btn-primary:hover:not(:disabled) {
+    filter: brightness(1.08);
+  }
+  .btn-ghost {
+    @apply border-transparent bg-transparent;
+  }
+  .btn-danger {
+    @apply border-counsel-bad/40 bg-counsel-bad/15 text-counsel-bad;
+  }
+  .input {
+    @apply w-full rounded-lg border px-3 py-2 text-sm outline-none;
+    background: var(--surface);
+    color: var(--text);
+    border-color: var(--line);
+  }
+  .input:focus {
+    border-color: var(--accent);
+    box-shadow: 0 0 0 3px rgba(251, 90, 23, 0.12);
+  }
+  .input::placeholder {
+    color: var(--muted);
+  }
+  .label {
+    @apply text-xs font-semibold uppercase tracking-wide;
+    color: var(--muted);
+  }
+  .nav-item {
+    @apply flex cursor-pointer select-none items-center gap-3 rounded-lg px-3 py-2 text-sm transition;
+    color: var(--muted);
+  }
+  .nav-item:hover {
+    background: var(--surface-2);
+    color: var(--text);
+  }
+  .nav-item.active {
+    border: 1px solid rgba(251, 90, 23, 0.45);
+    background: rgba(251, 90, 23, 0.14);
+    color: var(--text);
+  }
+  .chip {
+    @apply inline-flex items-center gap-1 rounded-full border px-2 py-0.5 text-xs;
+    background: var(--surface-2);
+    border-color: var(--line);
+    color: var(--muted);
+  }
+  .ember-glow {
+    box-shadow: 0 0 0 1px rgba(251, 90, 23, 0.35), 0 8px 30px -8px rgba(251, 90, 23, 0.4);
+  }
+  .reader-prose {
+    font-family: Charter, Georgia, Cambria, serif;
+    line-height: 1.7;
+  }
+  .highlight-word {
+    @apply rounded px-0.5;
+    background: rgba(251, 90, 23, 0.32);
+    color: var(--accent-2);
+  }
+  .reader-theme-dark {
+    --reader-bg: #151014;
+    --reader-text: #f4ebe7;
+    --reader-muted: #a08b83;
+    --reader-rule: rgba(251, 90, 23, 0.35);
+  }
+  .reader-theme-light {
+    --reader-bg: #fffdfb;
+    --reader-text: #1f1714;
+    --reader-muted: #6d5b54;
+    --reader-rule: rgba(212, 84, 20, 0.3);
+  }
+  .reader-theme-sepia {
+    --reader-bg: #f4e5c8;
+    --reader-text: #352914;
+    --reader-muted: #735e3c;
+    --reader-rule: rgba(166, 101, 22, 0.3);
+  }
+  .reader-theme-contrast {
+    --reader-bg: #000;
+    --reader-text: #fff;
+    --reader-muted: #ddd;
+    --reader-rule: #ffb000;
+  }
+  .reader-surface {
+    background: var(--reader-bg);
+    color: var(--reader-text);
+  }
+  .reader-surface a {
+    color: var(--accent-2);
+    text-decoration: underline;
+  }
+  .pdf-page {
+    @apply relative mx-auto overflow-hidden rounded-lg shadow-panel;
+    background: white;
+  }
+  .pdf-page canvas {
+    display: block;
+    width: 100%;
+    height: auto;
+  }
+  .textLayer {
+    position: absolute;
+    inset: 0;
+    z-index: 2;
+    overflow: hidden;
+    line-height: 1;
+    text-size-adjust: none;
+    forced-color-adjust: none;
+    transform-origin: 0 0;
+  }
+  .textLayer span,
+  .textLayer br {
+    color: transparent;
+    position: absolute;
+    white-space: pre;
+    cursor: text;
+    transform-origin: 0% 0%;
+  }
+  .textLayer ::selection {
+    background: rgba(251, 90, 23, 0.38);
+  }
+  .annotation-layer {
+    position: absolute;
+    inset: 0;
+    z-index: 3;
+    pointer-events: none;
+  }
+  .annotation-box {
+    position: absolute;
+    border-radius: 2px;
+    mix-blend-mode: multiply;
+    opacity: 0.55;
+  }
+  .annotation-layer[data-theme="dark"] .annotation-box,
+  .annotation-layer[data-theme="contrast"] .annotation-box {
+    mix-blend-mode: screen;
+  }
+  .selection-menu {
+    @apply panel fixed z-50 flex flex-wrap gap-1 p-1 shadow-panel animate-rise;
+    max-width: min(92vw, 420px);
+  }
+  .mini-player {
+    @apply border-t backdrop-blur;
+    background: color-mix(in srgb, var(--surface) 92%, transparent);
+    border-color: var(--line);
+  }
+  .mobile-nav {
+    @apply border-t backdrop-blur md:hidden;
+    background: color-mix(in srgb, var(--surface) 94%, transparent);
+    border-color: var(--line);
+  }
+  .bottom-sheet {
+    @apply fixed inset-x-0 bottom-0 z-50 max-h-[86vh] overflow-hidden rounded-t-2xl border-t shadow-panel;
+    background: var(--surface);
+    border-color: var(--line);
+  }
+  .scrim {
+    @apply fixed inset-0 z-40 bg-black/60 backdrop-blur-sm;
+  }
+  .toast {
+    @apply panel flex max-w-full items-center gap-3 px-4 py-3 shadow-panel animate-rise;
+  }
+  .table-like {
+    @apply w-full border-collapse text-sm;
+  }
+  .table-like th,
+  .table-like td {
+    @apply border-b px-3 py-2 text-left;
+    border-color: var(--line);
+  }
+}
+
+@media (max-width: 767px) {
+  .desktop-only {
+    display: none !important;
+  }
+  .reader-toolbar {
+    @apply gap-1 px-2 py-1;
+  }
+  .reader-toolbar .input {
+    max-width: 9rem;
+  }
+}
+
+@media (min-width: 768px) {
+  .mobile-only {
+    display: none !important;
+  }
+}
+
+@media print {
+  .no-print,
+  .mobile-nav,
+  .mini-player,
+  .desktop-only {
+    display: none !important;
+  }
+  body,
+  #root,
+  .bg-ai {
+    background: white !important;
+    color: black !important;
+  }
+  .pdf-page {
+    break-inside: avoid;
+    box-shadow: none !important;
+    border-radius: 0 !important;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.001ms !important;
+    animation-iteration-count: 1 !important;
+    scroll-behavior: auto !important;
+    transition-duration: 0.001ms !important;
+  }
+}

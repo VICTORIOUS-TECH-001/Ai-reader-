@@ -1,0 +1,14 @@
+# Copy to `.dev.vars` for `wrangler dev`. Never commit real values.
+DATABASE_URL=postgresql://user:password@ep-example-pooler.region.aws.neon.tech/neondb?sslmode=require
+SYNC_TOKEN=replace-with-a-local-test-token
+ALLOWED_ORIGIN=http://localhost:5173
+AI_PROVIDER=local
+GLM_API_KEY=
+GLM_BASE_URL=https://api.z.ai/api/paas/v4
+GLM_MODEL=glm-4.5-flash
+OPENAI_COMPATIBLE_API_KEY=
+OPENAI_COMPATIBLE_BASE_URL=https://api.openai.com/v1
+OPENAI_COMPATIBLE_MODEL=gpt-4o-mini
+OLLAMA_BASE_URL=http://127.0.0.1:11434
+TTS_ENDPOINT=
+TTS_API_KEY=

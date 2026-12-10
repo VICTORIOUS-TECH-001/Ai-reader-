@@ -1,0 +1,49 @@
+# Dependency audit
+
+Audit performed on 2026-12-09 in this workspace: Node `v22.22.3`, npm `10.9.8`.
+
+## Commands and observed results
+
+```text
+npm audit --omit=dev --json
+→ metadata.vulnerabilities: { info: 0, low: 0, moderate: 0, high: 0, critical: 0, total: 0 }
+→ exit code 0
+```
+
+Initial `dompurify@3.1.7` produced one high-severity production advisory group (`<=3.4.18`, multiple XSS bypasses). It was upgraded to `dompurify@3.5.1`; the production audit then reported zero vulnerabilities. `@types/dompurify` was removed because 3.5.1 ships its own TypeScript declarations.
+
+`npm audit` including dev dependencies was not used as a release gate; CI runs lint, typecheck, tests and build. Review the full audit before a production release if dev-server advisories matter to your environment.
+
+## Direct runtime dependencies
+
+| Package | Version | License | Engine note |
+| --- | --- | --- | --- |
+| `@neondatabase/serverless` | 1.2.2 | MIT | Node >=19; Worker-side only. |
+| `clsx` | 2.1.1 | MIT | — |
+| `dexie` | 4.4.7 | Apache-2.0 | Browser IndexedDB. |
+| `dexie-react-hooks` | 1.1.7 | Apache-2.0 | — |
+| `dompurify` | 3.5.1 | MPL-2.0 OR Apache-2.0 | Ships types; no `@types` package needed. |
+| `jszip` | 3.10.1 | MIT OR GPL-3.0-or-later | MIT option used. |
+| `lucide-react` | 0.456.0 | ISC | — |
+| `pdfjs-dist` | 4.10.38 | Apache-2.0 | Node >=20; browser worker bundled as asset. |
+| `react` / `react-dom` | 18.3.1 | MIT | — |
+| `ts-fsrs` | 4.5.2 | MIT | Node >=18; chosen deliberately because latest 6.x requires Node >=24. |
+| `zustand` | 4.5.7 | MIT | — |
+
+## Direct development dependencies
+
+`@cloudflare/workers-types` 4.20241112.0 (MIT OR Apache-2.0), `@eslint/js` 9.13.0 (MIT), `@testing-library/jest-dom` 6.6.3 (MIT), `@testing-library/react` 16.0.1 (MIT), `@types/node` 22.20.7 (MIT), `@types/react` 18.3.32 (MIT), `@types/react-dom` 18.3.7 (MIT), `@vitejs/plugin-react` 4.7.0 (MIT), `autoprefixer` 10.7.1 (MIT), `eslint` 9.13.0 (MIT), `fake-indexeddb` 6.0.0 (Apache-2.0), `globals` 15.11.0 (MIT), `jsdom` 25.0.1 (MIT), `postcss` 8.5.34 (MIT), `tailwindcss` 3.4.19 (MIT), `typescript` 5.9.3 (Apache-2.0), `typescript-eslint` 8.11.0 (MIT), `vite` 5.4.21 (MIT), `vitest` 2.1.9 (MIT), `wrangler` 3.83.0 (MIT OR Apache-2.0).
+
+`react-router-dom` was removed from the baseline because view state is managed by Zustand. `package-lock.json` pins transitive versions.
+
+## Version strategy
+
+- React 18 / Vite 5 / TypeScript 5 retained for compatibility with the imported baseline and Node 22.
+- `ts-fsrs` deliberately remains 4.5.2: 6.x declares Node >=24 and would break this environment.
+- `pdfjs-dist` stays on 4.x because the typed `TextLayer` integration and worker URL were verified against it.
+- `dompurify` was upgraded within the same major version to clear security advisories.
+- No CDN scripts, remote fonts, analytics, telemetry, or auto-downloaded model weights.
+
+## Model and service licensing
+
+No model weights are bundled. Browser voices come from the user's OS/browser. Kokoro-ready TTS, GLM, OpenAI-compatible endpoints and Ollama models are operator-configured and require separate licence/terms review. See [THIRD_PARTY_NOTICES.md](../THIRD_PARTY_NOTICES.md).
