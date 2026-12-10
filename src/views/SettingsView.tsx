@@ -166,14 +166,14 @@ export function SettingsView() {
   return (
     <div className="mx-auto max-w-6xl space-y-5 p-4 md:p-6">
       <header>
-        <p className="text-xs font-semibold uppercase tracking-[0.2em] text-counsel-glow">Settings & transparency</p>
+        <p className="text-xs font-semibold uppercase tracking-[0.2em] text-counsel-glow">Settings &amp; transparency</p>
         <h1 className="mt-1 text-2xl font-semibold md:text-3xl">Make it yours</h1>
         <p className="mt-1 text-sm" style={{ color: "var(--muted)" }}>No account, API key or database URL is stored in browser settings.</p>
       </header>
 
       <section className="grid gap-4 lg:grid-cols-2">
         <Card className="space-y-4">
-          <h2 className="font-semibold">Appearance & reading</h2>
+          <h2 className="font-semibold">Appearance &amp; reading</h2>
           <div className="space-y-2">
             <span className="label">Theme</span>
             <Segmented
@@ -196,11 +196,9 @@ export function SettingsView() {
         </Card>
 
         <Card className="space-y-4">
-          <h2 className="font-semibold">AI & narration</h2>
-          <label className="block space-y-1"><span className="label">AI provider</span><select className="input" value={preferences.aiMode} onChange={(event) => void updatePreferences({ aiMode: event.target.value as UserPreferences["aiMode"] })}><option value="rag">Neon RAG · external providers</option><option value="server">Legacy server proxy (env keys)</option><option value="ollama">Ollama on this device</option><option value="local">Local extractive tools only (offline)</option></select></label>
-          <label className="flex items-center gap-2 text-sm"><input type="checkbox" checked={preferences.strictDocumentOnly} onChange={(event) => void updatePreferences({ strictDocumentOnly: event.target.checked })} /> Strict document-only mode</label>
-          <p className="text-xs" style={{ color: "var(--muted)" }}>Neon RAG uses provider keys entered in the separate Admin Studio; they are encrypted in Neon and never shipped to the browser. Local extractive tools remain available offline.</p>
-          <label className="block space-y-1"><span className="label">Narration provider</span><select className="input" value={preferences.ttsMode} onChange={(event) => void updatePreferences({ ttsMode: event.target.value as UserPreferences["ttsMode"] })}><option value="browser">Browser speech · offline</option><option value="server">Self-hosted TTS · Kokoro-ready</option></select></label>
+          <h2 className="font-semibold">Narration</h2>
+          <p className="text-xs" style={{ color: "var(--muted)" }}>Narration and voice settings are local to this device. AI provider keys and models are configured in the Admin Studio.</p>
+          <label className="block space-y-1"><span className="label">Narration provider</span><select className="input" value={preferences.ttsMode} onChange={(event) => void updatePreferences({ ttsMode: event.target.value as UserPreferences["ttsMode"] })}><option value="browser">Browser speech · offline</option><option value="server">Self-hosted TTS · Kokoro-ready</option><option value="kokoro">Kokoro in-browser · WebGPU</option></select></label>
           <label className="block space-y-1"><span className="label">Voice</span><select className="input" value={preferences.ttsVoice} onChange={(event) => void updatePreferences({ ttsVoice: event.target.value })}><option value="">System default</option>{voices.map((voice) => <option key={voice.id} value={voice.id}>{voice.name}</option>)}</select></label>
           <RangeSetting label="Narration speed" min={0.5} max={2} step={0.05} value={preferences.ttsSpeed} suffix="×" onChange={(ttsSpeed) => void updatePreferences({ ttsSpeed })} />
           <RangeSetting label="Default RSVP speed" min={100} max={1000} step={25} value={preferences.defaultWpm} suffix=" WPM" onChange={(defaultWpm) => void updatePreferences({ defaultWpm })} />
@@ -243,7 +241,7 @@ export function SettingsView() {
         </Card>
 
         <Card className="space-y-3">
-          <div className="flex items-center gap-2"><HardDrive size={18} className="text-counsel-glow" /><h2 className="font-semibold">Local data & backup</h2></div>
+          <div className="flex items-center gap-2"><HardDrive size={18} className="text-counsel-glow" /><h2 className="font-semibold">Local data &amp; backup</h2></div>
           <p className="text-xs" style={{ color: "var(--muted)" }}>
             {storage ? `${(storage.usage / 1024 / 1024).toFixed(1)} MB used of ${(storage.quota / 1024 / 1024 / 1024).toFixed(1)} GB available` : "Storage estimate unavailable in this browser"}
           </p>
@@ -258,7 +256,7 @@ export function SettingsView() {
       </section>
 
       <Card className="space-y-3">
-        <div className="flex flex-wrap items-center justify-between gap-2"><h2 className="font-semibold">Feature status</h2><Button onClick={() => setLicensesOpen(true)}><ShieldCheck size={14} /> License & dependency notes</Button></div>
+        <div className="flex flex-wrap items-center justify-between gap-2"><h2 className="font-semibold">Feature status</h2><Button onClick={() => setLicensesOpen(true)}><ShieldCheck size={14} /> License &amp; dependency notes</Button></div>
         <div className="overflow-x-auto">
           <table className="table-like">
             <thead><tr><th>Feature</th><th>Status</th><th>Notes</th></tr></thead>
@@ -316,7 +314,7 @@ export function SettingsView() {
           <p><strong style={{ color: "var(--text)" }}>App code:</strong> original TypeScript implementation for this repository. ReadEra was used only as a product/UX reference; no source, assets, logos or exact screens were copied.</p>
           <p><strong style={{ color: "var(--text)" }}>Awaaz / OpenReader / ts-fsrs:</strong> MIT-licensed projects studied for chunking, playback-plan and scheduling concepts; logic here is independently implemented. ts-fsrs 4.5.2 is bundled as a dependency.</p>
           <p><strong style={{ color: "var(--text)" }}>PDF.js:</strong> Apache-2.0, used for rendering and its selectable text layer. EPUB/DOCX parsing uses JSZip (MIT/GPLv3 dual license) and DOMPurify (Apache-2.0/MPL-2.0 dual license).</p>
-          <p><strong style={{ color: "var(--text)" }}>Models:</strong> no large model is downloaded automatically. Kokoro-ready TTS requires a self-hosted endpoint; verify the chosen model&apos;s licence before enabling. GLM/OpenAI-compatible providers require server-side keys; Ollama models are user-installed.</p>
+          <p><strong style={{ color: "var(--text)" }}>Models:</strong> no large model is downloaded automatically. Kokoro-ready TTS requires a self-hosted endpoint or an in-page Kokoro WASM/WebGPU build; verify the chosen model&apos;s licence before enabling. GLM/OpenAI-compatible providers require server-side keys; Ollama models are user-installed.</p>
           <p>See <code>THIRD_PARTY_NOTICES.md</code> and <code>docs/DEPENDENCY_AUDIT.md</code> for complete notes.</p>
         </div>
       </Modal>

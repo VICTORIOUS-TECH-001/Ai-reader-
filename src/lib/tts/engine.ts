@@ -456,6 +456,117 @@ class AudioJobEngine {
   getOwner(): string {
     return ownerId();
   }
+
+  /**
+   * Speak a short text snippet using Kokoro (in-browser, WebGPU) when
+   * available, falling back to the Web Speech API so the selection-menu
+   * Speak action always has a working path in the browser.
+   *
+   * This is separate from the document-narration flow (`createJob`/`play`),
+   * which is used by the "Read aloud" button for whole documents/chapters.
+   */
+  async speakText(text: string, opts: { voiceId?: string; speed?: number }): Promise<void> {
+    const voiceId = opts.voiceId ?? this.voiceId ?? "";
+    const speed = opts.speed ?? this.snapshot.rate ?? 1;
+    this.stop();
+
+    if (typeof window !== "undefined" && window.Kokoro) {
+      try {
+        const audio = await window.Kokoro.generateSpeech?.(text.trim(), voiceId);
+        if (audio && this.playAudioBlob(audio, speed)) {
+          this.patch({
+            title: "Speak",
+            mode: "kokoro",
+            isPlaying: true,
+            chunkIndex: 0,
+            totalChunks: 1,
+            completedChunks: 1,
+            rate: speed,
+            error: null,
+            progress: 100,
+          });
+          return;
+        }
+      } catch (error) {
+        console.warn("[audioEngine] Kokoro speak failed, falling back to browser speech:", error);
+      }
+    }
+
+    try {
+      const provider = getTTSProvider("browser");
+      await provider.speak(text, { voiceId, speed, signal: undefined });
+      this.patch({
+        title: "Speak",
+        mode: "browser",
+        isPlaying: true,
+        chunkIndex: 0,
+        totalChunks: 1,
+        completedChunks: 1,
+        rate: speed,
+        error: null,
+        progress: 100,
+      });
+    } catch (error) {
+      this.patch({
+        title: "Speak",
+        mode: "browser",
+        isPlaying: false,
+        chunkIndex: 0,
+        totalChunks: 1,
+        completedChunks: 0,
+        rate: speed,
+        error: error instanceof Error ? error.message : String(error),
+        progress: 0,
+      });
+      throw error;
+    }
+  }
+
+  private playAudioBlob(blob: Blob | ArrayBuffer | Float32Array | undefined, speed: number): boolean {
+    if (!blob || typeof Audio === "undefined") return false;
+    let target: Blob;
+    if (blob instanceof Blob) target = blob;
+    else if (blob instanceof ArrayBuffer) target = new Blob([blob], { type: "audio/wav" });
+    else if (blob instanceof Float32Array) {
+      const pcm = new Int16Array(blob.length);
+      for (let i = 0; i < blob.length; i++) {
+        const sample = Math.max(-1, Math.min(1, blob[i]));
+        pcm[i] = sample < 0 ? sample * 0x8000 : sample * 0x7fff;
+      }
+      target = new Blob([encodeWavForPlayback(pcm)], { type: "audio/wav" });
+    } else {
+      return false;
+    }
+    try {
+      const url = URL.createObjectURL(target);
+      const audio = new Audio(url);
+      audio.playbackRate = speed;
+      audio.volume = 1;
+      const promise = audio.play();
+      if (promise instanceof Promise) {
+        void promise.catch(() => URL.revokeObjectURL(url));
+      }
+      setTimeout(() => URL.revokeObjectURL(url), 5000);
+      return true;
+    } catch {
+      return false;
+    }
+  }
+}
+
+function encodeWavForPlayback(samples: Int16Array): ArrayBuffer {
+  const sampleRate = 24000;
+  const byteRate = sampleRate * 2;
+  const dataSize = samples.length * 2;
+  const buffer = new ArrayBuffer(44 + dataSize);
+  const view = new DataView(buffer);
+  const w = (offset: number, str: string) => { for (let i = 0; i < str.length; i++) view.setUint8(offset + i, str.charCodeAt(i)); };
+  w(0, "RIFF"); view.setUint32(4, 36 + dataSize, true); w(8, "WAVE"); w(12, "fmt ");
+  view.setUint32(16, 16, true); view.setUint16(20, 1, true); view.setUint16(22, 1, true);
+  view.setUint32(24, sampleRate, true); view.setUint32(28, byteRate, true);
+  view.setUint16(32, 2, true); view.setUint16(34, 16, true); w(36, "data"); view.setUint32(40, dataSize, true);
+  for (let i = 0; i < samples.length; i++) view.setInt16(44 + i * 2, samples[i], true);
+  return buffer;
 }
 
 export const audioEngine = new AudioJobEngine();
