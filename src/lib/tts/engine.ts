@@ -13,7 +13,7 @@ import {
 } from "@/lib/db/localStore";
 import { db, ownerId } from "@/lib/db/schema";
 import { buildManifest } from "@/lib/audio/export";
-import { getTTSProvider } from "./getProvider";
+import { getTTSProvider, isKokoroAvailable } from "./getProvider";
 import type { TTSMode, TTSProvider } from "./types";
 import type { AudioChunk, Audiobook, StoredDocument } from "@/types";
 
@@ -470,23 +470,27 @@ class AudioJobEngine {
     const speed = opts.speed ?? this.snapshot.rate ?? 1;
     this.stop();
 
-    if (typeof window !== "undefined" && window.Kokoro) {
+    // Use Kokoro only when the model is already loaded (fast, interactive).
+    // The first Read Aloud with Kokoro mode downloads and caches the model;
+    // subsequent Speak actions reuse it. If the model is not loaded, fall back
+    // to browser speech immediately so the selection-menu Speak stays responsive.
+    if (typeof window !== "undefined" && isKokoroAvailable()) {
       try {
-        const audio = await window.Kokoro.generateSpeech?.(text.trim(), voiceId);
-        if (audio && this.playAudioBlob(audio, speed)) {
-          this.patch({
-            title: "Speak",
-            mode: "kokoro",
-            isPlaying: true,
-            chunkIndex: 0,
-            totalChunks: 1,
-            completedChunks: 1,
-            rate: speed,
-            error: null,
-            progress: 100,
-          });
-          return;
-        }
+        const kokoroProvider = getTTSProvider("kokoro");
+        await kokoroProvider.speak(text, { voiceId, speed, signal: undefined });
+        this.patch({
+          title: "Speak",
+          mode: "kokoro",
+          isPlaying: true,
+          chunkIndex: 0,
+          totalChunks: 1,
+          completedChunks: 1,
+          rate: speed,
+          error: null,
+          progress: 100,
+          canExportAudio: kokoroProvider.canCaptureAudio,
+        });
+        return;
       } catch (error) {
         console.warn("[audioEngine] Kokoro speak failed, falling back to browser speech:", error);
       }
