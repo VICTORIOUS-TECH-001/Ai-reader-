@@ -49,7 +49,7 @@ npm run db:init
 - `0001_init.sql` — owner-scoped metadata tables.
 - `0002_rag_admin.sql` — `vector` extension, `rag_documents`, `rag_chunks`, `admin_settings`, `admin_provider_configs`, `admin_audit_log`, `rag_query_log`.
 
-Neon stores owner-scoped metadata, RAG chunk text, embeddings, citations, encrypted provider keys, admin settings, and audit/query metadata. It does **not** store original PDF/EPUB/DOCX/TXT/MD bytes, full chat history, annotations, bookmarks, vocabulary, flashcards, quizzes or generated audio. Migrations are idempotent (`CREATE EXTENSION IF NOT EXISTS`, `CREATE TABLE IF NOT EXISTS`, `CREATE INDEX IF NOT EXISTS`). If `vector` is unavailable, enable pgvector on the Neon database before using RAG.
+Neon stores owner-scoped metadata (metadata fields only — synced document records never contain `fullText`, `pageText` or `chunks`), RAG chunk text, embeddings, citations, encrypted provider keys, admin settings, and audit/query metadata. It does **not** store original PDF/EPUB/DOCX/TXT/MD bytes, full chat history, annotations, bookmarks, vocabulary, flashcards, quizzes or generated audio. Migrations are idempotent (`CREATE EXTENSION IF NOT EXISTS`, `CREATE TABLE IF NOT EXISTS`, `CREATE INDEX IF NOT EXISTS`) and tracked in `schema_migrations`, so re-running `npm run db:init` only applies files that have not been applied yet. If `vector` is unavailable, enable pgvector on the Neon database before using RAG.
 
 ## 4. Runtime sync connection
 
@@ -57,7 +57,7 @@ Neon stores owner-scoped metadata, RAG chunk text, embeddings, citations, encryp
 2. Click **Connect sync session**.
 3. Enter an owner ID and the server `SYNC_TOKEN` at runtime.
 4. The Worker returns an HttpOnly, SameSite=Lax, HMAC-signed cookie scoped to `/api`.
-5. Use Push metadata / Pull metadata deliberately.
+5. Use Push metadata / Pull metadata deliberately. Push sends document **metadata only** (never extracted text), splits requests by size, and uploads every document's reading progress, not just the open one. Pull follows server pagination for any library size, adds unknown documents as placeholders, imports notes the local device does not have yet, and applies the newer of local/remote reading progress (local wins on a tie).
 6. For Neon RAG, open Grounded AI and click **Index for AI** on a document. Indexing is explicit; no document text is uploaded silently.
 
 The token is not stored in browser storage or the bundle. Neon RAG, server AI and self-hosted TTS also require this session, preventing an open paid-provider proxy. Pulled documents without local binaries are added as `status: "missing"` placeholders; re-import the source file to read them. The separate `/admin.html` uses `ADMIN_TOKEN` and an HttpOnly cookie scoped to `/api/admin`.

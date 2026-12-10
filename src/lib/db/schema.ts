@@ -108,6 +108,14 @@ export class ReaderDatabase extends Dexie {
           });
         }
       });
+    // v4/v5: collectionMemberships was declared with a single-field primary
+    // key (collectionId), so a second document added to the same collection
+    // overwrote the first. Dexie cannot change a primary key in place: drop
+    // the store in v4 and recreate it in v5 with the compound key the rest of
+    // the code assumes. At most one membership row per collection existed
+    // because of the bug, so nothing usable is lost.
+    this.version(4).stores({ collectionMemberships: null });
+    this.version(5).stores({ collectionMemberships: "[collectionId+documentId], addedAt" });
   }
 }
 

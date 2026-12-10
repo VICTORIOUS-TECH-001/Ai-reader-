@@ -83,7 +83,7 @@ Copy `.env.example` and `worker/.dev.vars.example`. Only non-secret `VITE_*` val
 
 ## Verification
 
-Actual local results are recorded in [docs/VERIFICATION.md](docs/VERIFICATION.md), including 26 tests, a Wrangler 4 `deploy --dry-run`, a clean `npm ci` with no deprecation warnings, and a clean full dependency audit. RAG provider adapters are unit-tested with mocked `fetch`; no live paid-provider call, Neon production write, production deployment, uptime or performance claim is fabricated. See [docs/RAG_ADMIN_STUDIO.md](docs/RAG_ADMIN_STUDIO.md) and [docs/DEPENDENCY_AUDIT.md](docs/DEPENDENCY_AUDIT.md).
+Actual local results are recorded in [docs/VERIFICATION.md](docs/VERIFICATION.md), including the unit test suite (Worker auth/routes, TTS engine pause/resume, import safety, Dexie storage, RAG adapters), a Wrangler 4 `deploy --dry-run` (also run in CI), a clean `npm ci` with no deprecation warnings, and a clean full dependency audit. RAG provider adapters are unit-tested with mocked `fetch`; no live paid-provider call, Neon production write, production deployment, uptime or performance claim is fabricated. See [docs/RAG_ADMIN_STUDIO.md](docs/RAG_ADMIN_STUDIO.md) and [docs/DEPENDENCY_AUDIT.md](docs/DEPENDENCY_AUDIT.md).
 
 ## Third-party and reference projects
 

@@ -57,6 +57,36 @@ function safeZipPath(path: string): string {
   return normalized;
 }
 
+/**
+ * Resolve an OPF manifest href to a ZIP entry path. Real-world EPUBs use
+ * percent-encoding, fragments and `./`/`../` segments; absolute URLs are not
+ * archive entries and resolve to "" so the caller can skip them. Paths that
+ * escape the archive root still throw.
+ */
+function resolveZipHref(href: string, baseDir: string): string {
+  const withoutSuffix = href.split("#")[0].split("?")[0];
+  if (!withoutSuffix) return "";
+  if (/^[a-z][a-z0-9+.-]*:/i.test(withoutSuffix) || withoutSuffix.startsWith("//")) return "";
+  let decoded = withoutSuffix;
+  try {
+    decoded = decodeURIComponent(withoutSuffix);
+  } catch {
+    // Not valid percent-encoding; keep the raw href.
+  }
+  const combined = baseDir ? `${baseDir}/${decoded}` : decoded;
+  const segments: string[] = [];
+  for (const segment of combined.replace(/\\/g, "/").split("/")) {
+    if (!segment || segment === ".") continue;
+    if (segment === "..") {
+      if (!segments.length) throw new Error(`Unsafe archive path: ${href}`);
+      segments.pop();
+      continue;
+    }
+    segments.push(segment);
+  }
+  return safeZipPath(segments.join("/"));
+}
+
 function xmlText(xml: string, tag: string): string {
   const match = xml.match(new RegExp(String.raw`<(?:\w+:)?${tag}[^>]*>([\s\S]*?)</(?:\w+:)?${tag}>`, "i"));
   return match?.[1]?.replace(/<[^>]+>/g, " ").replace(/\s+/g, " ").trim() ?? "";
@@ -150,7 +180,9 @@ async function importEPUB(file: File): Promise<{
   const container = safeDOMParse(await containerFile.async("string"), "application/xml");
   const opfPath = container.querySelector("rootfile")?.getAttribute("full-path");
   if (!opfPath) throw new Error("EPUB container has no rootfile");
-  const opfFile = zip.file(safeZipPath(opfPath));
+  const resolvedOpfPath = resolveZipHref(opfPath, "");
+  if (!resolvedOpfPath) throw new Error("EPUB container has an invalid rootfile path");
+  const opfFile = zip.file(resolvedOpfPath);
   if (!opfFile) throw new Error("EPUB OPF file is missing");
   const opfText = await opfFile.async("string");
   const opf = safeDOMParse(opfText, "application/xml");
@@ -161,13 +193,16 @@ async function importEPUB(file: File): Promise<{
     publisher: xmlText(opfText, "publisher"),
     description: xmlText(opfText, "description"),
   };
-  const base = safeZipPath(opfPath).split("/").slice(0, -1).join("/");
+  const base = resolvedOpfPath.split("/").slice(0, -1).join("/");
   const manifest = new Map<string, string>();
   for (const node of Array.from(opf.getElementsByTagName("*"))) {
     if (node.localName === "item") {
       const id = node.getAttribute("id");
       const href = node.getAttribute("href");
-      if (id && href) manifest.set(id, `${base ? `${base}/` : ""}${safeZipPath(href)}`);
+      if (id && href) {
+        const resolved = resolveZipHref(href, base);
+        if (resolved) manifest.set(id, resolved);
+      }
     }
   }
   const spine = Array.from(opf.getElementsByTagName("*"))

@@ -12,6 +12,8 @@
     "preview": "vite preview --host 0.0.0.0",
     "test": "vitest run",
     "lint": "eslint . --max-warnings 0",
+    "check": "npm run lint && npm run typecheck && npm test",
+    "worker:dry-run": "wrangler deploy --dry-run --config wrangler.toml",
     "test:watch": "vitest",
     "db:init": "node --env-file=.env.local scripts/db-init.mjs",
     "worker:dev": "wrangler dev --config wrangler.toml",

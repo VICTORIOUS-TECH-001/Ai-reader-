@@ -22,10 +22,14 @@ All routes are same-origin `/api/*` when deployed behind Cloudflare Pages. Respo
 | DELETE | `/api/session` | None | Clear session cookie. |
 | POST | `/api/ai/chat` | Signed session or CLI bearer token | Document-grounded GLM / OpenAI-compatible / Ollama proxy. Returns `answer`, `provider`, `documentOnly`. |
 | POST | `/api/tts/synthesize` | Signed session or CLI bearer token | Proxy to operator `TTS_ENDPOINT`; returns audio bytes. |
-| POST | `/api/sync/documents` | Owner session | Upsert owner-scoped document metadata (max 500). |
-| GET | `/api/sync/documents?since=` | Owner session | Pull metadata rows newer than timestamp (max 500). |
-| PUT | `/api/sync/progress` | Owner session | Upsert reading progress. |
+| POST | `/api/sync/documents` | Owner session | Upsert owner-scoped document metadata (max 500 per request; heavy fields such as `fullText`/`pageText`/`chunks` are stripped server-side). |
+| GET | `/api/sync/documents?since=` | Owner session | Pull one keyset page of metadata rows (≤500). `since=0` (or omitted) is the first page; otherwise rows at or older than the previous page's `nextSince`. Response: `{ documents, nextSince, hasMore }`. |
+| PUT | `/api/sync/progress` | Owner session | Upsert reading progress — a single row (`documentId` present) or a batch (`{ items: [...] }`, max 500). |
+| GET | `/api/sync/progress?since=` | Owner session | Pull one keyset page of progress rows (`{ items, nextSince, hasMore }`). |
 | POST | `/api/sync/notes` | Owner session | Upsert study note text (max 500). |
+| GET | `/api/sync/notes?since=` | Owner session | Pull one keyset page of notes (`{ notes, nextSince, hasMore }`). |
+
+The client chunks pushes by serialized size (≤~200 KB per request) and follows `nextSince` until `hasMore` is false, so libraries larger than 500 documents sync completely.
 
 CLI example (server-to-server only; token is a server secret):
 

@@ -1,9 +1,10 @@
 /// <reference types="@cloudflare/workers-types" />
 import type { Env } from "./types";
-import { database } from "./db";
+import { database, type SqlClient } from "./db";
 import {
   SESSION_COOKIE,
   SESSION_TTL_SECONDS,
+  HttpError,
   corsHeaders,
   fetchWithTimeout,
   json,
@@ -11,6 +12,7 @@ import {
   rateLimited,
   readJson,
   signSession,
+  timingSafeEqualString,
 } from "./http";
 import { handleRagRoutes } from "./rag";
 
@@ -174,7 +176,17 @@ ${documentOnly ? "Use ONLY the supplied document excerpts." : "Clearly separate 
     ...messages.slice(0, -1).filter((message) => message.role !== "system"),
     { role: "user", content: userContent },
   ];
-  const answer = await callAI(env, upstreamMessages);
+  let answer: string;
+  try {
+    answer = await callAI(env, upstreamMessages);
+  } catch (error) {
+    // Upstream provider failures are safe to surface; anything else is not.
+    throw new HttpError(
+      error instanceof Error ? error.message : String(error),
+      502,
+      "UPSTREAM_AI_ERROR",
+    );
+  }
   return json({ answer, provider: env.AI_PROVIDER, documentOnly }, 200, request, env);
 }
 
@@ -191,16 +203,21 @@ async function handleTTS(request: Request, env: Env): Promise<Response> {
   }
   const headers: Record<string, string> = { "Content-Type": "application/json" };
   if (env.TTS_API_KEY) headers.Authorization = `Bearer ${env.TTS_API_KEY}`;
-  const upstream = await fetchWithTimeout(env.TTS_ENDPOINT, {
-    method: "POST",
-    headers,
-    body: JSON.stringify({
-      text: body.text,
-      voice: body.voice,
-      speed: body.speed ?? 1,
-      format: body.format ?? "wav",
-    }),
-  }, 60_000);
+  let upstream: Response;
+  try {
+    upstream = await fetchWithTimeout(env.TTS_ENDPOINT, {
+      method: "POST",
+      headers,
+      body: JSON.stringify({
+        text: body.text,
+        voice: body.voice,
+        speed: body.speed ?? 1,
+        format: body.format ?? "wav",
+      }),
+    }, 60_000);
+  } catch {
+    throw new HttpError("TTS endpoint is unreachable", 502, "UPSTREAM_TTS_ERROR");
+  }
   if (!upstream.ok) {
     const detail = (await upstream.text()).slice(0, 300);
     return json({ error: `TTS provider returned ${upstream.status}: ${detail}` }, 502, request, env);
@@ -223,7 +240,7 @@ async function handleSession(request: Request, env: Env): Promise<Response> {
   }
   if (!env.SYNC_TOKEN) return json({ error: "Sync is not configured" }, 503, request, env);
   const body = await readJson<{ token?: string; ownerId?: string }>(request);
-  if (!body.token || body.token !== env.SYNC_TOKEN) {
+  if (!body.token || !(await timingSafeEqualString(body.token, env.SYNC_TOKEN))) {
     return json({ error: "Invalid sync token" }, 401, request, env);
   }
   const owner = body.ownerId?.trim() || "default";
@@ -232,6 +249,30 @@ async function handleSession(request: Request, env: Env): Promise<Response> {
   return json({ ok: true, owner }, 200, request, env, {
     "Set-Cookie": `${SESSION_COOKIE}=${value}; HttpOnly;${secure} SameSite=Lax; Path=/api; Max-Age=${SESSION_TTL_SECONDS}`,
   });
+}
+
+/** Fields that must never be stored in Neon: extracted text and derived payloads. */
+const HEAVY_METADATA_KEYS = ["fullText", "pageText", "chunks", "chapters", "toc", "cover", "error"] as const;
+
+function stripHeavyMetadata(metadata: Record<string, unknown>): Record<string, unknown> {
+  const clean: Record<string, unknown> = { ...metadata };
+  for (const key of HEAVY_METADATA_KEYS) delete clean[key];
+  return clean;
+}
+
+function finiteNumber(value: unknown, fallback: number): number {
+  const parsed = Number(value);
+  return Number.isFinite(parsed) ? parsed : fallback;
+}
+
+type SqlQuery = ReturnType<SqlClient["query"]>;
+
+/** Run query promises in bounded batches so each batch is one HTTP round-trip. */
+async function runBatched(sql: SqlClient, queries: SqlQuery[]): Promise<void> {
+  const BATCH = 100;
+  for (let index = 0; index < queries.length; index += BATCH) {
+    await sql.transaction(queries.slice(index, index + BATCH));
+  }
 }
 
 async function handlePushDocuments(request: Request, env: Env): Promise<Response> {
@@ -243,37 +284,35 @@ async function handlePushDocuments(request: Request, env: Env): Promise<Response
   if (!Array.isArray(body.documents) || body.documents.length > 500) {
     return json({ error: "Expected at most 500 documents" }, 400, request, env);
   }
-  let pushed = 0;
-  for (const doc of body.documents) {
-    if (!doc?.id || !doc?.title || !doc?.format) continue;
-    const updatedAtMs = Number(doc.updatedAt ?? Date.now());
-    const metadata = doc.metadata ?? (doc as unknown as Record<string, unknown>);
-    await sql.query(
-      `INSERT INTO documents
-        (owner_id, id, checksum, title, format, size_bytes, updated_at_ms, metadata)
-       VALUES ($1, $2, $3, $4, $5, $6, $7, $8::jsonb)
-       ON CONFLICT (owner_id, id) DO UPDATE SET
-         checksum = EXCLUDED.checksum,
-         title = EXCLUDED.title,
-         format = EXCLUDED.format,
-         size_bytes = EXCLUDED.size_bytes,
-         updated_at_ms = EXCLUDED.updated_at_ms,
-         metadata = EXCLUDED.metadata,
-         updated_at = now()`,
-      [
-        owner,
-        doc.id,
-        doc.hash ?? null,
-        doc.title,
-        doc.format,
-        Number(doc.size ?? 0),
-        updatedAtMs,
-        JSON.stringify(metadata),
-      ],
+  const queries = body.documents
+    .filter((doc): doc is SyncedDocument => Boolean(doc?.id && doc?.title && doc?.format))
+    .map((doc) =>
+      sql.query(
+        `INSERT INTO documents
+          (owner_id, id, checksum, title, format, size_bytes, updated_at_ms, metadata)
+         VALUES ($1, $2, $3, $4, $5, $6, $7, $8::jsonb)
+         ON CONFLICT (owner_id, id) DO UPDATE SET
+           checksum = EXCLUDED.checksum,
+           title = EXCLUDED.title,
+           format = EXCLUDED.format,
+           size_bytes = EXCLUDED.size_bytes,
+           updated_at_ms = EXCLUDED.updated_at_ms,
+           metadata = EXCLUDED.metadata,
+           updated_at = now()`,
+        [
+          owner,
+          doc.id,
+          doc.hash ?? null,
+          doc.title,
+          doc.format,
+          Math.max(0, Math.trunc(finiteNumber(doc.size, 0))),
+          Math.max(0, Math.trunc(finiteNumber(doc.updatedAt, Date.now()))),
+          JSON.stringify(stripHeavyMetadata(doc.metadata ?? (doc as unknown as Record<string, unknown>))),
+        ],
+      ),
     );
-    pushed += 1;
-  }
-  return json({ pushed }, 200, request, env);
+  await runBatched(sql, queries);
+  return json({ pushed: queries.length }, 200, request, env);
 }
 
 async function handlePullDocuments(request: Request, env: Env, url: URL): Promise<Response> {
@@ -281,14 +320,27 @@ async function handlePullDocuments(request: Request, env: Env, url: URL): Promis
   if (!owner) return json({ error: "Unauthorized" }, 401, request, env);
   const sql = database(env);
   if (!sql) return json({ error: "Database not configured" }, 503, request, env);
+  // Keyset pagination: since=0 means "first page"; otherwise return rows at or
+  // older than the previous page's minimum timestamp (ties re-sent, deduped by
+  // the client). nextSince is the minimum timestamp of this page.
   const since = Number(url.searchParams.get("since") ?? "0") || 0;
   const rows = (await sql.query(
     `SELECT metadata, updated_at_ms FROM documents
-     WHERE owner_id = $1 AND updated_at_ms > $2
-     ORDER BY updated_at_ms DESC LIMIT 500`,
+     WHERE owner_id = $1 AND ($2 = 0 OR updated_at_ms <= $2)
+     ORDER BY updated_at_ms DESC, id DESC LIMIT 500`,
     [owner, since],
   )) as Array<Record<string, unknown>>;
-  return json({ documents: rows.map((row) => row.metadata), since }, 200, request, env);
+  const nextSince = rows.reduce(
+    (min, row) => (min === 0 ? finiteNumber(row.updated_at_ms, 0) : Math.min(min, finiteNumber(row.updated_at_ms, min))),
+    0,
+  );
+  const documents = rows.map((row) => {
+    const metadata = row.metadata && typeof row.metadata === "object"
+      ? stripHeavyMetadata(row.metadata as Record<string, unknown>)
+      : {};
+    return metadata;
+  });
+  return json({ documents, nextSince, hasMore: rows.length >= 500 }, 200, request, env);
 }
 
 async function handlePushProgress(request: Request, env: Env): Promise<Response> {
@@ -296,30 +348,75 @@ async function handlePushProgress(request: Request, env: Env): Promise<Response>
   if (!owner) return json({ error: "Unauthorized" }, 401, request, env);
   const sql = database(env);
   if (!sql) return json({ error: "Database not configured" }, 503, request, env);
-  const body = await readJson<ProgressPayload>(request);
-  if (!body.documentId) return json({ error: "Missing documentId" }, 400, request, env);
-  await sql.query(
-    `INSERT INTO reading_progress
-      (owner_id, document_id, page, chapter, cfi_or_offset, percentage, location)
-     VALUES ($1, $2, $3, $4, $5, $6, $7::jsonb)
-     ON CONFLICT (owner_id, document_id) DO UPDATE SET
-       page = EXCLUDED.page,
-       chapter = EXCLUDED.chapter,
-       cfi_or_offset = EXCLUDED.cfi_or_offset,
-       percentage = EXCLUDED.percentage,
-       location = EXCLUDED.location,
-       updated_at = now()`,
-    [
-      owner,
-      body.documentId,
-      body.page ?? null,
-      body.chapter ?? null,
-      body.cfiOrOffset ?? null,
-      Math.max(0, Math.min(100, Number(body.percentage) || 0)),
-      JSON.stringify(body.location ?? {}),
-    ],
+  const body = await readJson<ProgressPayload | { items?: ProgressPayload[] }>(request);
+  const items: ProgressPayload[] =
+    "items" in body && Array.isArray(body.items)
+      ? body.items
+      : [(body as ProgressPayload)];
+  if (!items.length) return json({ error: "Missing progress items" }, 400, request, env);
+  if (items.length > 500) return json({ error: "Expected at most 500 progress items" }, 400, request, env);
+  const queries = items
+    .filter((item) => Boolean(item?.documentId))
+    .map((item) =>
+      sql.query(
+        `INSERT INTO reading_progress
+          (owner_id, document_id, page, chapter, cfi_or_offset, percentage, location)
+         VALUES ($1, $2, $3, $4, $5, $6, $7::jsonb)
+         ON CONFLICT (owner_id, document_id) DO UPDATE SET
+           page = EXCLUDED.page,
+           chapter = EXCLUDED.chapter,
+           cfi_or_offset = EXCLUDED.cfi_or_offset,
+           percentage = EXCLUDED.percentage,
+           location = EXCLUDED.location,
+           updated_at = now()`,
+        [
+          owner,
+          item.documentId,
+          Number.isFinite(Number(item.page)) && item.page != null ? Math.trunc(Number(item.page)) : null,
+          typeof item.chapter === "string" ? item.chapter.slice(0, 300) : null,
+          typeof item.cfiOrOffset === "string" ? item.cfiOrOffset.slice(0, 500) : null,
+          Math.max(0, Math.min(100, finiteNumber(item.percentage, 0))),
+          JSON.stringify(item.location ?? {}),
+        ],
+      ),
+    );
+  if (!queries.length) return json({ error: "Missing documentId" }, 400, request, env);
+  await runBatched(sql, queries);
+  return json({ ok: true, pushed: queries.length }, 200, request, env);
+}
+
+async function handlePullProgress(request: Request, env: Env, url: URL): Promise<Response> {
+  const owner = await ownerId(request, env);
+  if (!owner) return json({ error: "Unauthorized" }, 401, request, env);
+  const sql = database(env);
+  if (!sql) return json({ error: "Database not configured" }, 503, request, env);
+  const since = Number(url.searchParams.get("since") ?? "0") || 0;
+  const rows = (await sql.query(
+    `SELECT document_id, page, chapter, cfi_or_offset, percentage, location, updated_at
+     FROM reading_progress
+     WHERE owner_id = $1 AND ($2 = 0 OR updated_at <= to_timestamp($2 / 1000.0))
+     ORDER BY updated_at DESC, document_id DESC LIMIT 500`,
+    [owner, since],
+  )) as Array<Record<string, unknown>>;
+  const updatedMs = (value: unknown): number => {
+    const date = value instanceof Date ? value : new Date(String(value ?? 0));
+    const time = date.getTime();
+    return Number.isFinite(time) ? time : 0;
+  };
+  const nextSince = rows.reduce(
+    (min, row) => (min === 0 ? updatedMs(row.updated_at) : Math.min(min, updatedMs(row.updated_at))),
+    0,
   );
-  return json({ ok: true }, 200, request, env);
+  const items = rows.map((row) => ({
+    documentId: String(row.document_id ?? ""),
+    page: row.page == null ? undefined : Number(row.page),
+    chapter: row.chapter == null ? undefined : String(row.chapter),
+    cfiOrOffset: row.cfi_or_offset == null ? undefined : String(row.cfi_or_offset),
+    percentage: finiteNumber(row.percentage, 0),
+    location: (row.location && typeof row.location === "object" ? row.location : {}) as Record<string, unknown>,
+    updatedAt: updatedMs(row.updated_at),
+  }));
+  return json({ items, nextSince, hasMore: rows.length >= 500 }, 200, request, env);
 }
 
 async function handlePushNotes(request: Request, env: Env): Promise<Response> {
@@ -331,36 +428,73 @@ async function handlePushNotes(request: Request, env: Env): Promise<Response> {
   if (!Array.isArray(body.notes) || body.notes.length > 500) {
     return json({ error: "Expected at most 500 notes" }, 400, request, env);
   }
-  let pushed = 0;
-  for (const note of body.notes) {
-    if (!note?.id || !note?.title) continue;
-    await sql.query(
-      `INSERT INTO study_notes
-        (owner_id, id, document_id, title, content, source_quote, page, type, tags)
-       VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9::jsonb)
-       ON CONFLICT (owner_id, id) DO UPDATE SET
-         title = EXCLUDED.title,
-         content = EXCLUDED.content,
-         source_quote = EXCLUDED.source_quote,
-         page = EXCLUDED.page,
-         type = EXCLUDED.type,
-         tags = EXCLUDED.tags,
-         updated_at = now()`,
-      [
-        owner,
-        note.id,
-        note.documentId ?? null,
-        note.title,
-        note.content ?? "",
-        note.sourceQuote ?? null,
-        note.page ?? null,
-        note.type ?? "manual",
-        JSON.stringify(note.tags ?? []),
-      ],
+  const queries = body.notes
+    .filter((note): note is SyncedNote => Boolean(note?.id && note?.title))
+    .map((note) =>
+      sql.query(
+        `INSERT INTO study_notes
+          (owner_id, id, document_id, title, content, source_quote, page, type, tags)
+         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9::jsonb)
+         ON CONFLICT (owner_id, id) DO UPDATE SET
+           title = EXCLUDED.title,
+           content = EXCLUDED.content,
+           source_quote = EXCLUDED.source_quote,
+           page = EXCLUDED.page,
+           type = EXCLUDED.type,
+           tags = EXCLUDED.tags,
+           updated_at = now()`,
+        [
+          owner,
+          note.id,
+          note.documentId ?? null,
+          note.title.slice(0, 500),
+          (note.content ?? "").slice(0, 100_000),
+          note.sourceQuote ?? null,
+          Number.isFinite(Number(note.page)) && note.page != null ? Math.trunc(Number(note.page)) : null,
+          note.type ?? "manual",
+          JSON.stringify(note.tags ?? []),
+        ],
+      ),
     );
-    pushed += 1;
-  }
-  return json({ pushed }, 200, request, env);
+  await runBatched(sql, queries);
+  return json({ pushed: queries.length }, 200, request, env);
+}
+
+async function handlePullNotes(request: Request, env: Env, url: URL): Promise<Response> {
+  const owner = await ownerId(request, env);
+  if (!owner) return json({ error: "Unauthorized" }, 401, request, env);
+  const sql = database(env);
+  if (!sql) return json({ error: "Database not configured" }, 503, request, env);
+  const since = Number(url.searchParams.get("since") ?? "0") || 0;
+  const rows = (await sql.query(
+    `SELECT id, document_id, title, content, source_quote, page, type, tags, created_at, updated_at
+     FROM study_notes
+     WHERE owner_id = $1 AND ($2 = 0 OR updated_at <= to_timestamp($2 / 1000.0))
+     ORDER BY updated_at DESC, id DESC LIMIT 500`,
+    [owner, since],
+  )) as Array<Record<string, unknown>>;
+  const updatedMs = (value: unknown): number => {
+    const date = value instanceof Date ? value : new Date(String(value ?? 0));
+    const time = date.getTime();
+    return Number.isFinite(time) ? time : 0;
+  };
+  const nextSince = rows.reduce(
+    (min, row) => (min === 0 ? updatedMs(row.updated_at) : Math.min(min, updatedMs(row.updated_at))),
+    0,
+  );
+  const notes = rows.map((row) => ({
+    id: String(row.id ?? ""),
+    documentId: row.document_id ? String(row.document_id) : undefined,
+    title: String(row.title ?? ""),
+    content: String(row.content ?? ""),
+    sourceQuote: row.source_quote ? String(row.source_quote) : undefined,
+    page: row.page == null ? undefined : Number(row.page),
+    type: String(row.type ?? "manual"),
+    tags: Array.isArray(row.tags) ? row.tags.map(String) : [],
+    createdAt: updatedMs(row.created_at) || Date.now(),
+    updatedAt: updatedMs(row.updated_at),
+  }));
+  return json({ notes, nextSince, hasMore: rows.length >= 500 }, 200, request, env);
 }
 
 
@@ -416,13 +550,27 @@ export default {
       if (request.method === "PUT" && url.pathname === "/api/sync/progress") {
         return await handlePushProgress(request, env);
       }
+      if (request.method === "GET" && url.pathname === "/api/sync/progress") {
+        return await handlePullProgress(request, env, url);
+      }
       if (request.method === "POST" && url.pathname === "/api/sync/notes") {
         return await handlePushNotes(request, env);
       }
+      if (request.method === "GET" && url.pathname === "/api/sync/notes") {
+        return await handlePullNotes(request, env, url);
+      }
       return json({ error: "Not found" }, 404, request, env);
     } catch (error) {
-      const message = error instanceof Error ? error.message : String(error);
-      return json({ error: message }, 500, request, env);
+      if (error instanceof HttpError) {
+        return json({ error: error.message, code: error.code }, error.status, request, env);
+      }
+      if (error instanceof SyntaxError) {
+        return json({ error: "Invalid JSON body", code: "INVALID_JSON" }, 400, request, env);
+      }
+      // Unexpected failures (SQL, network, programming errors) are logged
+      // server-side and never echoed to clients.
+      console.error("Unhandled Worker error:", error);
+      return json({ error: "Internal server error", code: "INTERNAL" }, 500, request, env);
     }
   },
 };

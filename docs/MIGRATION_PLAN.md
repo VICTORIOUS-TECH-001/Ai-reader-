@@ -42,7 +42,7 @@ Version 1 baseline backups are not claimed to be compatible; export a version 2 
 
 `db/migrations/0002_rag_admin.sql` adds the `vector` extension and `admin_settings`, `admin_provider_configs`, `admin_audit_log`, `rag_documents`, `rag_chunks`, `rag_query_log`. RAG chunk text/embeddings/citations, encrypted provider keys, admin settings and audit/query metadata are stored in Neon; original file bytes, full chat history, annotations and audio remain local.
 
-Apply with `npm run db:init`; the runner executes every `db/migrations/*.sql` file in filename order. Statements are split and sent through parameterized Neon HTTP `sql.query`; no client-supplied SQL is executed. Future migrations should be new numbered files and should use `ALTER TABLE ... ADD COLUMN IF NOT EXISTS` / additive tables.
+Apply with `npm run db:init`; the runner executes every `db/migrations/*.sql` file in filename order, skipping files already recorded in the `schema_migrations` ledger (applied after the file's statements succeed). Statements are split by a state machine that understands quoted strings, `--`/`/* */` comments and `$$`/`$tag$` dollar-quoting, then sent one by one through parameterized Neon HTTP `sql.query`; no client-supplied SQL is executed. Failed statements abort the run with the file name and a truncated snippet. Future migrations should be new numbered files and should use `ALTER TABLE ... ADD COLUMN IF NOT EXISTS` / additive tables.
 
 ## 5. Migrating from `aipdfreader`
 

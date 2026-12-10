@@ -114,10 +114,18 @@ External results are labelled "External"; document passages are labelled "Docume
 ```
 Settings → runtime SYNC_TOKEN → POST /api/session
  → HMAC-signed HttpOnly cookie (owner + expiry)
- → /api/sync/documents|progress|notes with owner_id
+ → POST /api/sync/documents|notes, PUT /api/sync/progress (metadata fields
+    only — fullText/pageText/chunks never leave the device; requests are
+    size-batched by the client)
+ → GET /api/sync/documents|notes|progress?since= (keyset pages, ≤500 rows,
+    client follows nextSince until exhausted)
  → Neon 0001_init.sql tables
  → /api/rag/index|query|generate with owner_id + visibility scope
  → Neon 0002_rag_admin.sql RAG tables
+
+Pull merge rules: documents are added as `status: "missing"` placeholders only
+when the id is unknown locally; notes keep the local copy for ids that already
+exist; reading progress applies the row with the newer `updatedAt`.
 
 Admin Studio → runtime ADMIN_TOKEN → POST /api/admin/session
  → HMAC-signed HttpOnly cookie scoped to /api/admin

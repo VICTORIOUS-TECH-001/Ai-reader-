@@ -8,9 +8,12 @@ import {
   disconnectSync,
   pushDocuments,
   pushNotes,
-  pushProgress,
+  pushProgressItems,
   pullDocuments,
+  pullNotes,
+  pullProgress,
   type SyncHealth,
+  type SyncedProgressItem,
 } from "@/lib/db/neonSync";
 import {
   clearAllData,
@@ -18,6 +21,7 @@ import {
   listDocuments,
   listNotes,
   putDocument,
+  putNote,
 } from "@/lib/db/localStore";
 import { FEATURE_STATUS, statusLabel } from "@/lib/readera/features";
 import { getTTSProvider } from "@/lib/tts/getProvider";
@@ -29,7 +33,6 @@ import type { StoredDocument, UserPreferences } from "@/types";
 export function SettingsView() {
   const preferences = useApp((state) => state.preferences);
   const updatePreferences = useApp((state) => state.updatePreferences);
-  const activeDocument = useApp((state) => state.activeDocument);
   const notify = useApp((state) => state.notify);
   const [health, setHealth] = useState<SyncHealth | null>(null);
   const [healthChecked, setHealthChecked] = useState(false);
@@ -90,16 +93,25 @@ export function SettingsView() {
       const [documents, notes] = await Promise.all([listDocuments(), listNotes()]);
       const pushed = await pushDocuments(documents);
       const notesResult = await pushNotes(notes);
-      if (activeDocument) {
-        await pushProgress({
-          documentId: activeDocument.id,
-          page: activeDocument.progress.page,
-          percentage: activeDocument.progress.percentage,
-          location: activeDocument.progress.location,
-        });
+      const progressItems = documents
+        .filter((doc) => doc.progress && (doc.progress.percentage > 0 || doc.progress.page != null))
+        .map((doc) => ({
+          documentId: doc.id,
+          page: doc.progress.page,
+          chapter: doc.progress.chapter,
+          cfiOrOffset: doc.progress.cfiOrOffset,
+          percentage: doc.progress.percentage,
+          location: doc.progress.location,
+          updatedAt: doc.progress.updatedAt,
+        }));
+      const progressResult = await pushProgressItems(progressItems);
+      if (!pushed.ok || !notesResult.ok || !progressResult.ok) {
+        throw new Error(pushed.error ?? notesResult.error ?? progressResult.error ?? "Sync failed");
       }
-      if (!pushed.ok || !notesResult.ok) throw new Error(pushed.error ?? notesResult.error ?? "Sync failed");
-      notify(`Metadata sync complete · ${pushed.pushed ?? 0} documents, ${notesResult.pushed ?? 0} notes`, "success");
+      notify(
+        `Metadata sync complete · ${pushed.pushed ?? 0} documents, ${notesResult.pushed ?? 0} notes, ${progressResult.pushed ?? 0} progress rows`,
+        "success",
+      );
     } catch (error) {
       notify(error instanceof Error ? error.message : String(error), "error");
     } finally {
@@ -107,13 +119,45 @@ export function SettingsView() {
     }
   }
 
+  /** Follow the server's keyset cursor until the pages run out. */
+  async function pullAllPages<T>(
+    pull: (since: number) => Promise<{
+      ok: boolean;
+      error?: string;
+      items: T[];
+      nextSince: number;
+      hasMore: boolean;
+    }>,
+  ): Promise<T[]> {
+    const collected: T[] = [];
+    let since = 0;
+    for (let page = 0; page < 500; page += 1) {
+      const result = await pull(since);
+      if (!result.ok) throw new Error(result.error ?? "Pull failed");
+      collected.push(...result.items);
+      const nextSince = result.nextSince ?? 0;
+      if (!result.hasMore || nextSince <= 0) break;
+      if (since !== 0 && nextSince >= since) break; // cursor must strictly advance
+      since = nextSince;
+    }
+    return collected;
+  }
+
   async function pullMetadata() {
     setBusy(true);
     try {
-      const result = await pullDocuments(0);
-      if (!result.ok) throw new Error(result.error ?? "Pull failed");
+      const documents = await pullAllPages(async (since) => {
+        const result = await pullDocuments(since);
+        return {
+          ok: result.ok,
+          error: result.error,
+          items: result.documents ?? [],
+          nextSince: result.nextSince ?? 0,
+          hasMore: result.hasMore ?? false,
+        };
+      });
       let added = 0;
-      for (const raw of result.documents ?? []) {
+      for (const raw of documents) {
         if (!raw?.id || !raw?.title || !raw?.format) continue;
         if (await getDocument(raw.id)) continue;
         const doc: StoredDocument = {
@@ -127,11 +171,70 @@ export function SettingsView() {
           size: raw.size || 0,
           hash: raw.hash || "",
           metadata: raw.metadata ?? {},
+          favorites: raw.favorites ?? false,
+          toRead: raw.toRead ?? false,
+          haveRead: raw.haveRead ?? false,
+          authors: raw.authors ?? [],
+          series: raw.series ?? "",
+          collectionIds: raw.collectionIds ?? [],
         };
         await putDocument(doc);
         added += 1;
       }
-      notify(`Pulled ${result.pulled ?? 0} metadata records · ${added} added as placeholders`, "success");
+
+      const pulledNotes = await pullAllPages(async (since) => {
+        const result = await pullNotes(since);
+        return {
+          ok: result.ok,
+          error: result.error,
+          items: result.notes ?? [],
+          nextSince: result.nextSince ?? 0,
+          hasMore: result.hasMore ?? false,
+        };
+      });
+      const existingNoteIds = new Set((await listNotes()).map((note) => note.id));
+      let notesAdded = 0;
+      for (const note of pulledNotes) {
+        if (!note?.id || !note.title || existingNoteIds.has(note.id)) continue;
+        await putNote(note);
+        notesAdded += 1;
+      }
+
+      const progressRows = await pullAllPages<SyncedProgressItem>(async (since) => {
+        const result = await pullProgress(since);
+        return {
+          ok: result.ok,
+          error: result.error,
+          items: result.progress ?? [],
+          nextSince: result.nextSince ?? 0,
+          hasMore: result.hasMore ?? false,
+        };
+      });
+      let progressUpdated = 0;
+      for (const row of progressRows) {
+        if (!row?.documentId) continue;
+        const local = await getDocument(row.documentId);
+        if (!local) continue;
+        const remoteUpdated = row.updatedAt ?? 0;
+        if (remoteUpdated && remoteUpdated <= (local.progress?.updatedAt ?? 0)) continue; // local wins
+        await putDocument({
+          ...local,
+          progress: {
+            page: row.page,
+            chapter: row.chapter,
+            cfiOrOffset: row.cfiOrOffset,
+            percentage: row.percentage ?? 0,
+            location: row.location ?? {},
+            updatedAt: remoteUpdated || Date.now(),
+          },
+        });
+        progressUpdated += 1;
+      }
+
+      notify(
+        `Pulled ${documents.length} documents (${added} added as placeholders) · ${notesAdded} new notes · ${progressUpdated} progress positions`,
+        "success",
+      );
     } catch (error) {
       notify(error instanceof Error ? error.message : String(error), "error");
     } finally {

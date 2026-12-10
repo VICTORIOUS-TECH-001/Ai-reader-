@@ -120,6 +120,8 @@ export async function permanentlyDeleteDocument(id: string): Promise<void> {
       db.conversations,
       db.audiobooks,
       db.audioChunks,
+      db.readingSessions,
+      db.vocabulary,
     ],
     async () => {
       await db.documents.delete(id);
@@ -128,8 +130,17 @@ export async function permanentlyDeleteDocument(id: string): Promise<void> {
       await db.bookmarks.where("documentId").equals(id).delete();
       await db.notes.where("documentId").equals(id).delete();
       await db.flashcards.where("documentId").equals(id).delete();
+      // Attempts hang off quizzes, not documents: collect quiz ids first.
+      const quizIds = (await db.quizzes.where("documentId").equals(id).primaryKeys()) as string[];
+      for (const quizId of quizIds) await db.quizAttempts.where("quizId").equals(quizId).delete();
       await db.quizzes.where("documentId").equals(id).delete();
       await db.conversations.where("documentId").equals(id).delete();
+      await db.readingSessions.where("documentId").equals(id).delete();
+      // vocabulary has no documentId index, so filter in memory.
+      const vocabularyIds = (await db.vocabulary.toArray())
+        .filter((entry) => entry.documentId === id)
+        .map((entry) => entry.id);
+      await db.vocabulary.bulkDelete(vocabularyIds);
       const audioIds = (await db.audiobooks.where("documentId").equals(id).primaryKeys()) as string[];
       for (const audioId of audioIds) await db.audioChunks.where("audiobookId").equals(audioId).delete();
       await db.audiobooks.where("documentId").equals(id).delete();
@@ -233,9 +244,10 @@ export async function putAudioChunk(item: AudioChunk): Promise<void> {
   await db.audioChunks.put(scoped(item));
 }
 export async function deleteAudioJob(id: string): Promise<void> {
-  await db.transaction("rw", [db.audiobooks, db.audioChunks], async () => {
+  await db.transaction("rw", [db.audiobooks, db.audioChunks, db.meta], async () => {
     await db.audioChunks.where("audiobookId").equals(id).delete();
     await db.audiobooks.delete(id);
+    await db.meta.delete(`audio:cursor:${id}`);
   });
 }
 
@@ -313,7 +325,10 @@ export async function updateDocumentLibraryFields(
 }
 
 export async function getLibraryStats(): Promise<LibraryStats> {
-  const docs = (await db.documents.where("ownerId").equals(ownerId()).toArray()) as StoredDocument[];
+  // Same owner scoping as listDocuments(): legacy records without ownerId count.
+  const docs = ((await db.documents.toArray()) as WithOwner<StoredDocument>[]).filter(
+    (doc) => doc.ownerId === ownerId() || !doc.ownerId,
+  );
   const collections = await listCollections();
   const active = docs.filter((doc) => !doc.deletedAt);
   const inTrash = docs.filter((doc) => doc.deletedAt);
@@ -369,6 +384,8 @@ export async function clearAllData(): Promise<void> {
       db.audiobooks,
       db.audioChunks,
       db.readingSessions,
+      db.collections,
+      db.collectionMemberships,
       db.preferences,
       db.meta,
     ],
@@ -387,6 +404,8 @@ export async function clearAllData(): Promise<void> {
         db.audiobooks.clear(),
         db.audioChunks.clear(),
         db.readingSessions.clear(),
+        db.collections.clear(),
+        db.collectionMemberships.clear(),
         db.preferences.clear(),
         db.meta.clear(),
       ]);

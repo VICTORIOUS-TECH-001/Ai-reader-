@@ -63,6 +63,9 @@ class AudioJobEngine {
   private speed = 1;
   private preparing = false;
   private playToken = 0;
+  private loopActive = false;
+  private resumeWaiters: Array<{ token: number; resolve: () => void }> = [];
+  private blobSettler: (() => void) | null = null;
 
   constructor() {
     this.provider = getTTSProvider("browser");
@@ -82,6 +85,27 @@ class AudioJobEngine {
     this.snapshot = { ...this.snapshot, ...patch };
     for (const listener of this.listeners) listener(this.snapshot);
     this.updateMediaSession();
+  }
+
+  /** Invalidate the running play loop and wake anything waiting on it. */
+  private invalidateLoop(): void {
+    this.playToken += 1;
+    const waiters = this.resumeWaiters;
+    this.resumeWaiters = [];
+    for (const waiter of waiters) waiter.resolve();
+    const settle = this.blobSettler;
+    this.blobSettler = null;
+    settle?.();
+  }
+
+  private waitForResume(token: number): Promise<void> {
+    return new Promise<void>((resolve) => this.resumeWaiters.push({ token, resolve }));
+  }
+
+  private releaseWaiters(): void {
+    const waiters = this.resumeWaiters;
+    this.resumeWaiters = [];
+    for (const waiter of waiters) waiter.resolve();
   }
 
   private updateMediaSession(): void {
@@ -157,15 +181,17 @@ class AudioJobEngine {
       updatedAt: now,
     };
     await putAudiobook(job);
-    const existing = await db.audioChunks.toArray();
+    // Only scan cached chunks for these exact settings (settingsHash is an
+    // index); loading every audio blob in the library would spike memory.
+    const existing = await db.audioChunks.where("settingsHash").equals(hash).toArray();
     const cache = new Map(
       existing
         .filter((chunk) => chunk.status === "complete" && chunk.audioBlob)
-        .map((chunk) => [`${chunk.settingsHash}:${chunk.textHash}`, chunk]),
+        .map((chunk) => [chunk.textHash, chunk]),
     );
     for (const piece of pieces) {
       const textHash = fnv1a(piece.text);
-      const reused = cache.get(`${hash}:${textHash}`);
+      const reused = cache.get(textHash);
       const chunk: AudioChunk = {
         id: `${jobId}_${piece.index}`,
         audiobookId: jobId,
@@ -323,13 +349,30 @@ class AudioJobEngine {
       if (pending) await this.prepare(jobId);
     }
     this.pause();
-    const token = ++this.playToken;
+    // pause() above stops old output but may leave the synthesizer's paused
+    // flag set; a fresh loop must start unpaused with an empty queue or its
+    // first utterance would queue forever behind a parked one.
+    if (!this.provider.canCaptureAudio && typeof speechSynthesis !== "undefined") {
+      if (speechSynthesis.paused) speechSynthesis.resume();
+      speechSynthesis.cancel();
+    }
+    // Replace any previous loop; pause() itself must keep the loop alive so
+    // resume() can continue it.
+    this.invalidateLoop();
+    const token = this.playToken;
     this.controller = new AbortController();
     const chunks = await listAudioChunks(jobId);
     let index = Math.max(0, Math.min(chunks.length - 1, fromIndex ?? this.snapshot.chunkIndex));
     this.patch({ isPlaying: true, error: null, chunkIndex: index });
+    this.loopActive = true;
     try {
       while (token === this.playToken && index < chunks.length) {
+        // Block between chunks while paused so a pause at a chunk boundary
+        // never starts the next chunk.
+        while (!this.snapshot.isPlaying && token === this.playToken) {
+          await this.waitForResume(token);
+        }
+        if (token !== this.playToken) break;
         const chunk = chunks[index];
         this.patch({ chunkIndex: index });
         void setMeta(`audio:cursor:${jobId}`, index);
@@ -350,7 +393,9 @@ class AudioJobEngine {
         index += 1;
       }
       if (token === this.playToken) {
-        this.patch({ isPlaying: false, chunkIndex: Math.min(index, chunks.length - 1) });
+        // Natural completion: rewind so the next play starts from the top.
+        this.patch({ isPlaying: false, chunkIndex: 0 });
+        void setMeta(`audio:cursor:${jobId}`, 0);
         const finished = await getAudiobook(jobId);
         if (finished) await putAudiobook({ ...finished, status: "complete", updatedAt: Date.now() });
       }
@@ -359,6 +404,8 @@ class AudioJobEngine {
       if (token === this.playToken) {
         this.patch({ isPlaying: false, error: error instanceof Error ? error.message : String(error) });
       }
+    } finally {
+      if (token === this.playToken) this.loopActive = false;
     }
   }
 
@@ -367,13 +414,18 @@ class AudioJobEngine {
     const audio = new Audio(url);
     this.audioElement = audio;
     audio.playbackRate = this.snapshot.rate;
+    let settle: (() => void) | undefined;
     try {
       await new Promise<void>((resolve, reject) => {
+        // Allow invalidateLoop() to unblock this await when the loop is replaced.
+        settle = resolve;
+        this.blobSettler = resolve;
         audio.onended = () => resolve();
         audio.onerror = () => reject(new Error("Audio playback failed"));
         void audio.play().catch(reject);
       });
     } finally {
+      if (this.blobSettler === settle) this.blobSettler = null;
       audio.pause();
       URL.revokeObjectURL(url);
       if (this.audioElement === audio) this.audioElement = null;
@@ -384,27 +436,38 @@ class AudioJobEngine {
   async resume(): Promise<void> {
     if (!this.snapshot.jobId) return;
     if (this.audioElement) {
-      await this.audioElement.play();
+      try {
+        await this.audioElement.play();
+      } catch {
+        // Autoplay policy: state is still marked playing; the loop continues
+        // once the element is allowed to play.
+      }
       this.patch({ isPlaying: true });
+      this.releaseWaiters();
       return;
     }
-    if (typeof speechSynthesis !== "undefined" && speechSynthesis.paused && !this.provider.canCaptureAudio) {
-      speechSynthesis.resume();
+    if (this.loopActive) {
+      if (typeof speechSynthesis !== "undefined" && speechSynthesis.paused && !this.provider.canCaptureAudio) {
+        speechSynthesis.resume();
+      }
       this.patch({ isPlaying: true });
+      this.releaseWaiters();
       return;
     }
     await this.play(this.snapshot.jobId, this.snapshot.chunkIndex);
   }
 
   pause(): void {
-    this.playToken += 1;
+    // Deliberately does NOT invalidate the play loop: the loop stays parked on
+    // its current chunk (or the between-chunks wait) and resume() continues it.
     this.audioElement?.pause();
     if (typeof speechSynthesis !== "undefined" && !this.provider.canCaptureAudio) speechSynthesis.pause();
     this.patch({ isPlaying: false });
   }
 
   stop(): void {
-    this.playToken += 1;
+    this.invalidateLoop();
+    this.loopActive = false;
     this.controller?.abort();
     this.audioElement?.pause();
     this.audioElement = null;
@@ -423,6 +486,12 @@ class AudioJobEngine {
     const wasPlaying = this.snapshot.isPlaying;
     this.pause();
     this.provider.cancel();
+    if (!wasPlaying && this.loopActive) {
+      // A loop parked by pause() holds a stale index; end it so the next
+      // resume() restarts from the seeked position.
+      this.invalidateLoop();
+      this.loopActive = false;
+    }
     const nextIndex = Math.max(0, Math.min(this.snapshot.totalChunks - 1, index));
     this.patch({ chunkIndex: nextIndex });
     void setMeta(`audio:cursor:${jobId}`, nextIndex);

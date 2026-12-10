@@ -5,9 +5,11 @@ import {
   cookieValue,
   fromBase64url,
   hmacKeyFor,
+  HttpError,
   json,
   ownerId,
   readJson,
+  timingSafeEqualString,
 } from "./http";
 import type { Env } from "./types";
 import { decryptSecret, encryptSecret, maskSecret } from "../src/lib/rag/crypto";
@@ -41,13 +43,6 @@ import type {
 const ADMIN_COOKIE = "fc_admin_session";
 const ADMIN_TTL_SECONDS = 60 * 60 * 8;
 const encoder = new TextEncoder();
-
-class HttpError extends Error {
-  constructor(message: string, readonly status: number, readonly code?: string) {
-    super(message);
-    this.name = "HttpError";
-  }
-}
 
 class RagConfigurationError extends Error {
   constructor(message: string, readonly code = "RAG_NOT_CONFIGURED") {
@@ -122,12 +117,15 @@ async function verifyAdminSession(value: string | undefined, env: Env): Promise<
 async function isAdmin(request: Request, env: Env): Promise<boolean> {
   if (request.headers.get("X-Admin-Request") !== "1") return false;
   const auth = request.headers.get("Authorization");
-  if (env.ADMIN_TOKEN && auth === `Bearer ${env.ADMIN_TOKEN}`) return true;
+  if (env.ADMIN_TOKEN && auth?.startsWith("Bearer ")) {
+    if (await timingSafeEqualString(auth.slice("Bearer ".length), env.ADMIN_TOKEN)) return true;
+  }
   return verifyAdminSession(cookieValue(request, ADMIN_COOKIE), env);
 }
 
-async function audit(sql: SqlClient, actor: string, action: string, details: Record<string, unknown>): Promise<void> {
-  await sql.query(
+/** Builds (does not await) the audit insert so it can join a transaction. */
+function audit(sql: SqlClient, actor: string, action: string, details: Record<string, unknown>): ReturnType<SqlClient["query"]> {
+  return sql.query(
     `INSERT INTO admin_audit_log (actor, action, details) VALUES ($1, $2, $3::jsonb)`,
     [actor, action, JSON.stringify(details)],
   );
@@ -186,7 +184,16 @@ async function getProviderRuntime(
   )) as ProviderRow[];
   const row = rows[0];
   if (!row?.encrypted_api_key || !row?.encryption_iv) return null;
-  const apiKey = await decryptSecret(row.encrypted_api_key, row.encryption_iv, configSecret(env).secret);
+  let apiKey: string;
+  try {
+    apiKey = await decryptSecret(row.encrypted_api_key, row.encryption_iv, configSecret(env).secret);
+  } catch {
+    throw new HttpError(
+      "Stored provider key could not be decrypted. Check RAG_CONFIG_KEY (rotating ADMIN_TOKEN without it breaks decryption).",
+      500,
+      "DECRYPT_FAILED",
+    );
+  }
   return {
     provider,
     apiKey,
@@ -336,6 +343,18 @@ async function stableRagId(parts: string[]): Promise<string> {
   return `rag_${base64url(new Uint8Array(digest)).slice(0, 32)}`;
 }
 
+/**
+ * Wrap provider/network failures so their (bounded) messages stay visible to
+ * users while unexpected errors never leak internals.
+ */
+function asProviderError(error: unknown): HttpError {
+  if (error instanceof HttpError) return error;
+  if (error instanceof RagConfigurationError) {
+    return new HttpError(error.message, 503, error.code);
+  }
+  return new HttpError(error instanceof Error ? error.message : String(error), 502, "PROVIDER_ERROR");
+}
+
 async function embedPrepared(
   sql: SqlClient,
   env: Env,
@@ -347,7 +366,12 @@ async function embedPrepared(
   const embeddings: number[][] = [];
   let model = "";
   for (let index = 0; index < texts.length; index += 32) {
-    const result = await embedWithProvider(runtime, texts.slice(index, index + 32));
+    let result: Awaited<ReturnType<typeof embedWithProvider>>;
+    try {
+      result = await embedWithProvider(runtime, texts.slice(index, index + 32));
+    } catch (error) {
+      throw asProviderError(error);
+    }
     if (!model) model = result.model;
     embeddings.push(...result.embeddings);
   }
@@ -377,60 +401,73 @@ async function storeDocument(
   },
 ): Promise<{ documentId: string; chunkCount: number }> {
   const documentId = await stableRagId([options.owner, options.visibility, options.sourceDocumentId]);
-  await sql.query(
-    `INSERT INTO rag_documents
-       (id, owner_id, visibility, source_document_id, title, source_format, source_hash, chunk_count, metadata, created_by)
-     VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9::jsonb, $10)
-     ON CONFLICT (id) DO UPDATE SET
-       title = EXCLUDED.title,
-       source_format = EXCLUDED.source_format,
-       source_hash = EXCLUDED.source_hash,
-       chunk_count = EXCLUDED.chunk_count,
-       metadata = EXCLUDED.metadata,
-       created_by = EXCLUDED.created_by,
-       updated_at = now()`,
-    [
-      documentId,
-      options.owner,
-      options.visibility,
-      options.sourceDocumentId,
-      options.title,
-      options.format ?? null,
-      options.hash ?? null,
-      options.chunks.length,
-      JSON.stringify(options.metadata ?? {}),
-      options.createdBy,
-    ],
+  type SqlQuery = ReturnType<SqlClient["query"]>;
+  const queries: SqlQuery[] = [];
+  queries.push(
+    sql.query(
+      `INSERT INTO rag_documents
+         (id, owner_id, visibility, source_document_id, title, source_format, source_hash, chunk_count, metadata, created_by)
+       VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9::jsonb, $10)
+       ON CONFLICT (id) DO UPDATE SET
+         title = EXCLUDED.title,
+         source_format = EXCLUDED.source_format,
+         source_hash = EXCLUDED.source_hash,
+         chunk_count = EXCLUDED.chunk_count,
+         metadata = EXCLUDED.metadata,
+         created_by = EXCLUDED.created_by,
+         updated_at = now()`,
+      [
+        documentId,
+        options.owner,
+        options.visibility,
+        options.sourceDocumentId,
+        options.title,
+        options.format ?? null,
+        options.hash ?? null,
+        options.chunks.length,
+        JSON.stringify(options.metadata ?? {}),
+        options.createdBy,
+      ],
+    ),
   );
   for (let index = 0; index < options.chunks.length; index += 1) {
     const chunk = options.chunks[index];
     const embedding = options.embeddings[index];
-    await sql.query(
-      `INSERT INTO rag_chunks
-         (id, document_id, owner_id, visibility, chunk_index, content, citation, embedding_model, embedding_dimensions, embedding)
-       VALUES ($1, $2, $3, $4, $5, $6, $7::jsonb, $8, $9, $10::vector)
-       ON CONFLICT (id) DO UPDATE SET
-         content = EXCLUDED.content,
-         citation = EXCLUDED.citation,
-         embedding_model = EXCLUDED.embedding_model,
-         embedding_dimensions = EXCLUDED.embedding_dimensions,
-         embedding = EXCLUDED.embedding`,
-      [
-        `${documentId}:${index}`,
-        documentId,
-        options.owner,
-        options.visibility,
-        index,
-        chunk.text,
-        JSON.stringify(chunk.citation),
-        options.model,
-        options.dimensions,
-        JSON.stringify(embedding),
-      ],
+    queries.push(
+      sql.query(
+        `INSERT INTO rag_chunks
+           (id, document_id, owner_id, visibility, chunk_index, content, citation, embedding_model, embedding_dimensions, embedding)
+         VALUES ($1, $2, $3, $4, $5, $6, $7::jsonb, $8, $9, $10::vector)
+         ON CONFLICT (id) DO UPDATE SET
+           content = EXCLUDED.content,
+           citation = EXCLUDED.citation,
+           embedding_model = EXCLUDED.embedding_model,
+           embedding_dimensions = EXCLUDED.embedding_dimensions,
+           embedding = EXCLUDED.embedding`,
+        [
+          `${documentId}:${index}`,
+          documentId,
+          options.owner,
+          options.visibility,
+          index,
+          chunk.text,
+          JSON.stringify(chunk.citation),
+          options.model,
+          options.dimensions,
+          JSON.stringify(embedding),
+        ],
+      ),
     );
   }
-  await sql.query(`DELETE FROM rag_chunks WHERE document_id = $1 AND chunk_index >= $2`, [documentId, options.chunks.length]);
-  await sql.query(`UPDATE rag_documents SET chunk_count = $2, updated_at = now() WHERE id = $1`, [documentId, options.chunks.length]);
+  queries.push(sql.query(`DELETE FROM rag_chunks WHERE document_id = $1 AND chunk_index >= $2`, [documentId, options.chunks.length]));
+  queries.push(sql.query(`UPDATE rag_documents SET chunk_count = $2, updated_at = now() WHERE id = $1`, [documentId, options.chunks.length]));
+  // Bounded batches: each batch is one Neon HTTP round-trip inside a single
+  // non-interactive transaction. This keeps indexing far below the Workers
+  // subrequest cap and keeps per-request payloads small (embeddings dominate).
+  const BATCH = 32;
+  for (let start = 0; start < queries.length; start += BATCH) {
+    await sql.transaction(queries.slice(start, start + BATCH));
+  }
   return { documentId, chunkCount: options.chunks.length };
 }
 
@@ -587,7 +624,12 @@ async function handleRagQuery(request: Request, env: Env): Promise<Response> {
   const settings = await getSettings(sql);
   const chatRuntime = await getChatRuntime(sql, env, settings);
   const embeddingRuntime = await getEmbeddingRuntime(sql, env, settings);
-  const embeddingResult = await embedWithProvider(embeddingRuntime, [query]);
+  let embeddingResult: Awaited<ReturnType<typeof embedWithProvider>>;
+  try {
+    embeddingResult = await embedWithProvider(embeddingRuntime, [query]);
+  } catch (error) {
+    throw asProviderError(error);
+  }
   const queryEmbedding = embeddingResult.embeddings[0];
   const sources = await retrieveSources(
     sql,
@@ -614,12 +656,17 @@ async function handleRagQuery(request: Request, env: Env): Promise<Response> {
   }
   const { prompt, used } = buildRagUserPrompt(query, sources, settings.maxContextChars);
   const system = buildRagSystemPrompt(settings, body.strict !== false);
-  const result = await chatWithProvider(
-    chatRuntime,
-    system,
-    [...sanitizeHistory(body.history), { role: "user", content: prompt }],
-    { temperature: settings.temperature, maxTokens: 1_024 },
-  );
+  let result: Awaited<ReturnType<typeof chatWithProvider>>;
+  try {
+    result = await chatWithProvider(
+      chatRuntime,
+      system,
+      [...sanitizeHistory(body.history), { role: "user", content: prompt }],
+      { temperature: settings.temperature, maxTokens: 1_024 },
+    );
+  } catch (error) {
+    throw asProviderError(error);
+  }
   await logQuery(sql, owner, result.provider, result.model, used.length);
   return json(
     {
@@ -647,7 +694,12 @@ async function handleRagGenerate(request: Request, env: Env): Promise<Response> 
   const settings = await getSettings(sql);
   const chatRuntime = await getChatRuntime(sql, env, settings);
   const embeddingRuntime = await getEmbeddingRuntime(sql, env, settings);
-  const embeddingResult = await embedWithProvider(embeddingRuntime, [task]);
+  let embeddingResult: Awaited<ReturnType<typeof embedWithProvider>>;
+  try {
+    embeddingResult = await embedWithProvider(embeddingRuntime, [task]);
+  } catch (error) {
+    throw asProviderError(error);
+  }
   const queryEmbedding = embeddingResult.embeddings[0];
   const sources = await retrieveSources(
     sql,
@@ -660,12 +712,17 @@ async function handleRagGenerate(request: Request, env: Env): Promise<Response> 
   );
   const { prompt, used } = buildGeneratePrompt(task, sources, settings.maxContextChars, format);
   const system = buildRagSystemPrompt(settings, body.strict !== false);
-  const result = await chatWithProvider(
-    chatRuntime,
-    system,
-    [{ role: "user", content: prompt }],
-    { temperature: format === "json" ? 0 : settings.temperature, maxTokens: 2_048 },
-  );
+  let result: Awaited<ReturnType<typeof chatWithProvider>>;
+  try {
+    result = await chatWithProvider(
+      chatRuntime,
+      system,
+      [{ role: "user", content: prompt }],
+      { temperature: format === "json" ? 0 : settings.temperature, maxTokens: 2_048 },
+    );
+  } catch (error) {
+    throw asProviderError(error);
+  }
   await logQuery(sql, owner, result.provider, result.model, used.length);
   return json(
     {
@@ -683,7 +740,7 @@ async function handleRagGenerate(request: Request, env: Env): Promise<Response> 
 
 async function handleAdminLogin(request: Request, env: Env): Promise<Response> {
   const body = await readJson<{ token?: string }>(request);
-  if (!body.token || body.token !== env.ADMIN_TOKEN) {
+  if (!body.token || !env.ADMIN_TOKEN || !(await timingSafeEqualString(body.token, env.ADMIN_TOKEN))) {
     return json({ error: "Invalid admin token" }, 401, request, env);
   }
   const value = await signAdminSession(env);
@@ -795,11 +852,13 @@ async function handleAdminDelete(request: Request, env: Env, sql: SqlClient): Pr
   const ownerId = body.ownerId?.trim();
   const id = body.id?.trim();
   if (!target || !ownerId || !id) throw new HttpError("Invalid table, ownerId or id", 400, "INVALID_DELETE");
-  await sql.query(
-    `DELETE FROM ${target.table} WHERE owner_id = $1 AND ${target.key}::text = $2`,
-    [ownerId, id],
-  );
-  await audit(sql, "admin", "data.delete", { table: target.table, ownerId, id });
+  await sql.transaction([
+    sql.query(
+      `DELETE FROM ${target.table} WHERE owner_id = $1 AND ${target.key}::text = $2`,
+      [ownerId, id],
+    ),
+    audit(sql, "admin", "data.delete", { table: target.table, ownerId, id }),
+  ]);
   return json({ ok: true }, 200, request, env);
 }
 
@@ -807,10 +866,11 @@ async function handleAdminPurge(request: Request, env: Env, sql: SqlClient): Pro
   const body = await readJson<{ ownerId?: string }>(request);
   const owner = body.ownerId?.trim();
   if (!owner) throw new HttpError("Missing ownerId", 400, "INVALID_PURGE");
-  for (const table of OWNER_TABLES) {
-    await sql.query(`DELETE FROM ${table} WHERE owner_id = $1`, [owner]);
-  }
-  await audit(sql, "admin", "data.purge", { ownerId: owner });
+  const queries: Array<ReturnType<SqlClient["query"]>> = OWNER_TABLES.map((table) =>
+    sql.query(`DELETE FROM ${table} WHERE owner_id = $1`, [owner]),
+  );
+  queries.push(audit(sql, "admin", "data.purge", { ownerId: owner }));
+  await sql.transaction(queries);
   return json({ ok: true, ownerId: owner }, 200, request, env);
 }
 
@@ -926,9 +986,18 @@ export async function handleRagRoutes(request: Request, env: Env, url: URL): Pro
       return json({ error: "Invalid JSON body", code: "INVALID_JSON" }, 400, request, env);
     }
     const message = error instanceof Error ? error.message : String(error);
-    const migrationHint = /relation .* does not exist|extension .* does not exist|type .* does not exist/i.test(message)
-      ? " Run `npm run db:init` to apply the Neon migrations."
-      : "";
-    return json({ error: `${message}${migrationHint}`, code: migrationHint ? "RAG_MIGRATION_REQUIRED" : undefined }, 500, request, env);
+    console.error("Unhandled RAG/admin error:", error);
+    if (/relation .* does not exist|extension .* does not exist|type .* does not exist/i.test(message)) {
+      return json(
+        {
+          error: "Database schema is out of date. Run `npm run db:init` to apply the Neon migrations.",
+          code: "RAG_MIGRATION_REQUIRED",
+        },
+        500,
+        request,
+        env,
+      );
+    }
+    return json({ error: "Internal server error", code: "INTERNAL" }, 500, request, env);
   }
 }

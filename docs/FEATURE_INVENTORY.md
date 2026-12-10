@@ -32,7 +32,7 @@ Status vocabulary: **working** = implemented and exercised by local code/tests; 
 | Backup/restore | Working | `src/lib/audio/export.ts`, `src/views/SettingsView.tsx` | Import keeps existing IDs; binary restore optional. |
 | PWA/offline shell | Working | `public/manifest.webmanifest`, `public/sw.js`, `src/main.tsx` | Offline shell/assets; network services remain optional. |
 | CSP/secure headers | Working | `index.html`, `public/_headers`, `worker/index.ts` | No `frame-ancestors`/COEP restrictions that would break previews or Ollama. |
-| ESLint/CI/tests | Working | `eslint.config.js`, `.github/workflows/ci.yml`, `src/lib/__tests__/*` | 26 unit/integration-style tests including RAG adapters, encryption, prompts and Admin Studio render; no browser E2E suite yet. |
+| ESLint/CI/tests | Working | `eslint.config.js`, `.github/workflows/ci.yml`, `src/lib/__tests__/*`, `worker/__tests__/*` | Unit/integration tests covering Worker auth/routes/rate limiting, TTS engine pause/resume, import safety (EPUB hrefs, ZIP paths), Dexie storage integrity, RAG adapters, encryption and Admin Studio render; CI also dry-runs the Worker bundle. No browser E2E suite yet. |
 | OCR | Later | Import warning in `src/lib/importDoc.ts` | No engine bundled, no fake button. |
 | Mind maps, M4B chapters, handwriting, collaborative research | Later | Typed extension points in `src/types.ts` | Not shipped. |
 

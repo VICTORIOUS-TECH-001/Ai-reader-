@@ -1,6 +1,38 @@
 # Verification results
 
-Performed locally on 2026-12-09 (UTC) in `/home/user/Ai-reader-` on Node `v22.22.3` / npm `10.9.8`, after the Cloudflare Workers Builds follow-up, dependency/deprecation-warning cleanup, and the Neon RAG / Admin Studio implementation. These are actual command outputs, not estimates.
+## Update 2026-12-10 (UTC) — after the bug-fix batch
+
+Re-run locally in `/home/user/Ai-reader-` on Node `v22.22.3` / npm `10.9.8`
+after the fixes for: TTS pause/resume, Dexie `collectionMemberships` primary
+key, local-store purge gaps, EPUB href resolution, Worker error leaking /
+constant-time token checks / bounded rate limiter, batched Neon transactions,
+metadata-only paginated sync, service-worker cache strategy, and the
+migration-runner splitter/ledger. Actual outputs:
+
+```text
+npm ci --no-audit --no-fund   EXIT 0
+npm run lint                  EXIT 0  (eslint . --max-warnings 0)
+npm run typecheck             EXIT 0  (all three tsconfig projects)
+npm test                      EXIT 0  — 8 files, 70 tests passed
+npm run build                 EXIT 0  — dist/index.html + dist/admin.html
+npx wrangler deploy --dry-run --config wrangler.toml
+                              EXIT 0  — Worker bundled, 299.64 KiB upload
+```
+
+New coverage in this batch: `worker/__tests__/http.test.ts` (session signing,
+owner/bearer auth, constant-time compare, rate limiting incl. bounded-memory
+flood, CORS allowlist, payload limits), `worker/__tests__/routes.test.ts`
+(health/session/admin/rag gates, 400/401/403/404/413/503 mapping),
+`src/lib/__tests__/ttsEngine.test.ts` (pause/resume/seek/stop against a fake
+SpeechSynthesis), `src/lib/__tests__/localStore.test.ts` (clear-all,
+dependent-row purge, legacy owner scoping, multi-document collections),
+`src/lib/__tests__/importDoc.test.ts` (percent-encoded/fragment EPUB hrefs,
+archive-root escapes). The migration splitter was exercised against strings
+containing `;` inside quotes, `--` comments and `DO $$`/`$fn$` blocks.
+
+---
+
+The original verification below was performed on 2026-12-09 (UTC) in `/home/user/Ai-reader-` on Node `v22.22.3` / npm `10.9.8`, after the Cloudflare Workers Builds follow-up, dependency/deprecation-warning cleanup, and the Neon RAG / Admin Studio implementation. These are actual command outputs, not estimates.
 
 ## 1. Clean install
 
