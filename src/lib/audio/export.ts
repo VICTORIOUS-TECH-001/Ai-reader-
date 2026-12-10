@@ -1,105 +1,252 @@
-// Audiobook export (OpenReader-style artifacts).
-//
-// Given the ordered, contiguous narration segments produced by the engine, we
-// emit a single WAV, a WebVTT subtitle/caption file aligned to the merged
-// timeline, a JSON manifest (source mapping + per-segment timings), and package
-// everything into a ZIP. No external encoders required.
+import JSZip from "jszip";
+import { db } from "@/lib/db/schema";
+import {
+  listAnnotations,
+  listAudioChunks,
+  listAudiobooks,
+  listBookmarks,
+  listConversations,
+  listDocuments,
+  listFlashcards,
+  listNotes,
+  listQuizzes,
+  listReadingSessions,
+  listVocabulary,
+  getPreferences,
+  getBinaryAsset,
+  putBinaryAsset,
+} from "@/lib/db/localStore";
+import { encodeWav, concatAudioBuffers, decodeAudio } from "./wav";
+import type { Audiobook, AudioManifest, ExportBundle, StoredDocument } from "@/types";
 
-import { concatFloat32, encodeWav } from "./wav";
-import { createZip, type ZipEntry } from "./zip";
-import type { SegmentAudio } from "./sync";
-
-export interface AudiobookMeta {
-  title: string;
-  author?: string;
-  voiceId: string;
-  speed: number;
-  docId: string;
-  createdAt: number;
+export function download(blob: Blob, filename: string): void {
+  const url = URL.createObjectURL(blob);
+  const anchor = document.createElement("a");
+  anchor.href = url;
+  anchor.download = filename;
+  document.body.appendChild(anchor);
+  anchor.click();
+  anchor.remove();
+  setTimeout(() => URL.revokeObjectURL(url), 15_000);
 }
 
-export function buildManifest(segments: SegmentAudio[], meta: AudiobookMeta) {
-  let cursorMs = 0;
-  const chapters = segments.map((s) => {
-    const entry = {
-      index: s.index,
-      text: s.text,
-      words: s.words,
-      durationMs: Math.round(s.durationMs),
-      startMs: Math.round(cursorMs),
-      endMs: Math.round(cursorMs + s.durationMs),
-      sampleRate: s.sampleRate,
-      wordTimings: s.wordTimings,
-    };
-    cursorMs += s.durationMs;
-    return entry;
-  });
+export function safeFilename(value: string): string {
+  return value.replace(/[^\p{L}\p{N}._ -]+/gu, "_").slice(0, 100) || "document";
+}
+
+export async function buildManifest(job: Audiobook): Promise<AudioManifest> {
+  const chunks = await listAudioChunks(job.id);
   return {
-    format: "fire-counsel-audiobook/v1",
-    title: meta.title,
-    author: meta.author ?? null,
-    voiceId: meta.voiceId,
-    speed: meta.speed,
-    docId: meta.docId,
-    createdAt: meta.createdAt,
-    totalDurationMs: Math.round(cursorMs),
-    segments: chapters,
+    version: 1,
+    documentId: job.documentId,
+    title: job.title,
+    voiceId: job.voiceId,
+    language: job.language,
+    createdAt: job.createdAt,
+    updatedAt: Date.now(),
+    sampleRate: chunks.find((chunk) => chunk.sampleRate)?.sampleRate ?? 0,
+    settingsHash: chunks[0]?.settingsHash ?? "",
+    chunks: chunks.map((chunk) => ({
+      id: chunk.id,
+      index: chunk.chunkIndex,
+      textHash: chunk.textHash,
+      durationMs: chunk.durationMs,
+      byteLength: chunk.audioBlob?.size,
+      sampleRate: chunk.sampleRate,
+    })),
   };
 }
 
-/** WebVTT with one cue per word, aligned to the merged audiobook timeline. */
-export function buildVTT(segments: SegmentAudio[]): string {
-  const lines = ["WEBVTT", ""];
-  let cursorMs = 0;
-  for (const s of segments) {
-    for (const w of s.wordTimings) {
-      const start = cursorMs + w.startMs;
-      const end = cursorMs + w.endMs;
-      lines.push(`${fmtTime(start)} --> ${fmtTime(end)}`);
-      lines.push(w.word);
-      lines.push("");
+export async function exportAudioJob(jobId: string): Promise<{ filename: string; hasAudio: boolean }> {
+  const job = await db.audiobooks.get(jobId);
+  if (!job) throw new Error("Audio job not found");
+  const chunks = await listAudioChunks(jobId);
+  const manifest = await buildManifest(job);
+  const zip = new JSZip();
+  zip.file("manifest.json", JSON.stringify(manifest, null, 2));
+  zip.file("source.txt", chunks.map((chunk) => `[${chunk.chunkIndex + 1}] ${chunk.text}`).join("\n\n"));
+  zip.file(
+    "README.txt",
+    "Fire Counsel AI Reader audio export\n\n" +
+      "manifest.json describes chunk hashes, order, duration and sample rate for resumable generation.\n" +
+      "source.txt contains the exact narrated text.\n" +
+      "audiobook.wav is included only when audio was synthesized by a capture-capable provider.\n" +
+      "Browser SpeechSynthesis output cannot lawfully or technically be captured as PCM by this app; no silent placeholder is exported.\n",
+  );
+  const audioChunks = chunks.filter((chunk) => chunk.status === "complete" && chunk.audioBlob);
+  let hasAudio = false;
+  if (audioChunks.length === chunks.length && audioChunks.length > 0) {
+    const buffers: Awaited<ReturnType<typeof decodeAudio>>[] = [];
+    for (const chunk of audioChunks) {
+      buffers.push(await decodeAudio(chunk.audioBlob!));
     }
-    cursorMs += s.durationMs;
+    const merged = await concatAudioBuffers(buffers);
+    if (merged) {
+      zip.file("audiobook.wav", encodeWav(merged));
+      hasAudio = true;
+    }
   }
-  return lines.join("\n");
+  const blob = await zip.generateAsync({ type: "blob", compression: "DEFLATE", compressionOptions: { level: 6 } });
+  const filename = `${safeFilename(job.title)}-audio.zip`;
+  download(blob, filename);
+  return { filename, hasAudio };
 }
 
-function fmtTime(ms: number): string {
-  const totalSec = ms / 1000;
-  const h = Math.floor(totalSec / 3600);
-  const m = Math.floor((totalSec % 3600) / 60);
-  const s = Math.floor(totalSec % 60);
-  const cs = Math.floor((ms % 1000) / 10);
-  return `${pad(h)}:${pad(m)}:${pad(s)}.${pad(cs)}`;
-}
-function pad(n: number): string {
-  return n.toString().padStart(2, "0");
+export async function exportDocumentText(doc: StoredDocument): Promise<string> {
+  const text = doc.fullText || doc.pageText?.join("\n\n") || "";
+  download(new Blob([text], { type: "text/plain;charset=utf-8" }), `${safeFilename(doc.title)}.txt`);
+  return `${safeFilename(doc.title)}.txt`;
 }
 
-export function buildAudiobookWav(segments: SegmentAudio[]): Blob {
-  const sampleRate = segments[0]?.sampleRate ?? 24000;
-  const merged = concatFloat32(segments.map((s) => s.audio));
-  return encodeWav(merged, sampleRate);
-}
-
-export interface ExportBundle {
-  wav: Blob;
-  vtt: string;
-  manifest: string;
-  zip: Blob;
-}
-
-export async function buildExportBundle(segments: SegmentAudio[], meta: AudiobookMeta): Promise<ExportBundle> {
-  const wav = buildAudiobookWav(segments);
-  const vtt = buildVTT(segments);
-  const manifest = JSON.stringify(buildManifest(segments, meta), null, 2);
-
-  const slug = meta.title.replace(/[^a-z0-9]+/gi, "_").toLowerCase().slice(0, 48) || "audiobook";
-  const entries: ZipEntry[] = [
-    { name: `${slug}.wav`, data: new Uint8Array(await wav.arrayBuffer()) },
-    { name: `${slug}.vtt`, data: new TextEncoder().encode(vtt) },
-    { name: `${slug}.manifest.json`, data: new TextEncoder().encode(manifest) },
+export async function exportAnnotations(doc?: StoredDocument): Promise<string> {
+  const annotations = await listAnnotations(doc?.id);
+  const notes = await listNotes(doc?.id);
+  const lines = [
+    `# Fire Counsel AI Reader annotations${doc ? ` — ${doc.title}` : ""}`,
+    "",
+    ...annotations.map(
+      (item) => `## ${item.type} · ${item.page ? `p.${item.page}` : "location unknown"}\n\n> ${item.quote}\n\n${item.note ?? ""}`,
+    ),
+    ...notes.map((note) => `## Note · ${note.title}\n\n${note.content}`),
   ];
-  const zip = createZip(entries);
-  return { wav, vtt, manifest, zip };
+  const filename = `${safeFilename(doc?.title ?? "annotations")}-notes.md`;
+  download(new Blob([lines.join("\n\n")], { type: "text/markdown;charset=utf-8" }), filename);
+  return filename;
+}
+
+export async function exportBackup(options: { includeBinaries?: boolean } = {}): Promise<string> {
+  const [
+    documents,
+    annotations,
+    bookmarks,
+    notes,
+    flashcards,
+    quizzes,
+    conversations,
+    vocabulary,
+    audiobooks,
+    readingSessions,
+    preferences,
+  ] = await Promise.all([
+    listDocuments(true),
+    listAnnotations(),
+    listBookmarks(),
+    listNotes(),
+    listFlashcards(),
+    listQuizzes(),
+    listConversations(),
+    listVocabulary(),
+    listAudiobooks(),
+    listReadingSessions(),
+    getPreferences(),
+  ]);
+  const audioChunks = (
+    await db.audioChunks.toArray()
+  ).map(({ audioBlob: _audioBlob, audioData: _audioData, ...chunk }) => ({ ...chunk }));
+  const bundle: ExportBundle = {
+    format: "fc-reader-backup",
+    version: 2,
+    exportedAt: Date.now(),
+    app: "Fire Counsel AI Reader",
+    documents,
+    annotations,
+    bookmarks,
+    notes,
+    flashcards,
+    quizzes,
+    quizAttempts: await db.quizAttempts.toArray(),
+    conversations,
+    vocabulary,
+    audiobooks,
+    audioChunks,
+    readingSessions,
+    preferences,
+  };
+  const zip = new JSZip();
+  zip.file("backup.json", JSON.stringify(bundle, null, 2));
+  if (options.includeBinaries) {
+    for (const doc of documents) {
+      const blob = await getBinaryAsset(doc.id);
+      if (blob) zip.file(`sources/${safeFilename(doc.title)}-${doc.id}.bin`, blob);
+    }
+    for (const chunk of await db.audioChunks.toArray()) {
+      if (chunk.audioBlob) zip.file(`audio/${chunk.id}.bin`, chunk.audioBlob);
+    }
+  }
+  zip.file(
+    "README.txt",
+    "Fire Counsel AI Reader backup. backup.json contains local metadata, notes, annotations and SRS state. Sources/audio are included only when 'include original files' is selected. Import restores or keeps duplicates by ID.\n",
+  );
+  const blob = await zip.generateAsync({ type: "blob", compression: "DEFLATE" });
+  const filename = `fire-counsel-reader-backup-${new Date().toISOString().slice(0, 10)}.zip`;
+  download(blob, filename);
+  return filename;
+}
+
+export async function importBackup(file: File): Promise<{ imported: number; warnings: string[] }> {
+  const zip = await JSZip.loadAsync(await file.arrayBuffer());
+  const manifest = zip.file("backup.json");
+  if (!manifest) throw new Error("Backup is missing backup.json");
+  const bundle = JSON.parse(await manifest.async("string")) as ExportBundle;
+  if (bundle.format !== "fc-reader-backup") throw new Error("Unrecognized backup format");
+  const warnings: string[] = [];
+  const tables = [
+    [db.documents, bundle.documents],
+    [db.annotations, bundle.annotations],
+    [db.bookmarks, bundle.bookmarks],
+    [db.notes, bundle.notes],
+    [db.flashcards, bundle.flashcards],
+    [db.quizzes, bundle.quizzes],
+    [db.quizAttempts, bundle.quizAttempts],
+    [db.conversations, bundle.conversations],
+    [db.vocabulary, bundle.vocabulary],
+    [db.audiobooks, bundle.audiobooks],
+    [db.audioChunks, bundle.audioChunks],
+    [db.readingSessions, bundle.readingSessions],
+  ] as const;
+  let imported = 0;
+  await db.transaction(
+    "rw",
+    [
+      db.documents,
+      db.annotations,
+      db.bookmarks,
+      db.notes,
+      db.flashcards,
+      db.quizzes,
+      db.quizAttempts,
+      db.conversations,
+      db.vocabulary,
+      db.audiobooks,
+      db.audioChunks,
+      db.readingSessions,
+      db.preferences,
+      db.binaryAssets,
+    ],
+    async () => {
+      for (const [table, rows] of tables) {
+        for (const row of rows ?? []) {
+          const record = row as Record<string, unknown> & { id: string };
+          if (!record?.id) continue;
+          const existing = await (table as typeof db.documents).get(record.id);
+          if (existing) {
+            warnings.push(`Kept existing ${record.id}; backup copy was not overwritten.`);
+            continue;
+          }
+          await (table as typeof db.documents).put(record as never);
+          imported += 1;
+        }
+      }
+      if (bundle.preferences && !(await db.preferences.get("default"))) {
+        await db.preferences.put(bundle.preferences);
+      }
+      for (const entry of Object.values(zip.files)) {
+        if (!entry.name.startsWith("sources/") || entry.dir) continue;
+        const id = entry.name.match(/-(doc_[a-z0-9]+)\.bin$/)?.[1];
+        if (!id || (await db.binaryAssets.get(id))) continue;
+        await putBinaryAsset(id, id, await entry.async("blob"), "source");
+      }
+    },
+  );
+  return { imported, warnings };
 }

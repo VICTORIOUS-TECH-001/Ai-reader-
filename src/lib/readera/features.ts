@@ -1,91 +1,32 @@
-// ReadEra-inspired product logic.
-//
-// We do NOT copy ReadEra's source, assets or UI. We re-implement the *behaviours*
-// a professional offline document reader provides, based on the observable
-// feature set of ReadEra and the master engineering prompt (Sections 3 & 28):
-//
-//   - Library with collections, filters, sorting and duplicate detection
-//   - Continue-reading / recent queues
-//   - Per-document reading progress and last position
-//   - Bookmarks, highlights, notes anchored to text
-//   - Reading themes and typography preferences
-//
-// This module is pure logic (no React, no DOM) so it can be unit-tested.
+// Honest product/feature inventory. ReadEra was used only as a UX reference;
+// no source, asset, logo, screen or private implementation was copied.
+export type FeatureStatus = "working" | "partial" | "prepared" | "later";
 
-import type { StoredDocument } from "@/types";
-
-export type LibraryFilter = "all" | "reading" | "finished" | "unread" | "favourites";
-
-export type LibrarySort = "title" | "author" | "added" | "opened" | "progress";
-
-export interface LibraryQuery {
-  filter?: LibraryFilter;
-  sort?: LibrarySort;
-  search?: string;
-  collectionId?: string;
+export interface FeatureItem {
+  name: string;
+  status: FeatureStatus;
+  detail: string;
 }
 
-export function matchesFilter(doc: StoredDocument, filter: LibraryFilter): boolean {
-  switch (filter) {
-    case "all":
-      return true;
-    case "reading":
-      return doc.readingProgressPct > 0 && doc.readingProgressPct < 99;
-    case "finished":
-      return doc.readingProgressPct >= 99;
-    case "unread":
-      return doc.readingProgressPct <= 0;
-    case "favourites":
-      return doc.favourite;
-  }
-}
+export const FEATURE_STATUS: FeatureItem[] = [
+  { name: "Library, search, sort, duplicate handling, trash/undo", status: "working", detail: "PDF, EPUB, TXT, MD, DOCX; source files in IndexedDB." },
+  { name: "PDF canvas + selectable text layer + annotation overlays", status: "working", detail: "PDF.js TextLayer, page rendering, highlights and page navigation." },
+  { name: "EPUB spine chapters, DOCX paragraphs, TXT/MD text", status: "working", detail: "Original TypeScript parsers with ZIP path and size limits." },
+  { name: "Themes, font controls, responsive shell, keyboard access", status: "working", detail: "Four themes, desktop/tablet/mobile nav, dialogs and shortcuts." },
+  { name: "Read Aloud (browser SpeechSynthesis)", status: "working", detail: "Works immediately offline; cannot be captured as WAV." },
+  { name: "Resumable chunk audio jobs, retry, cache, manifest, export", status: "working", detail: "Browser playback is resumable; WAV export requires a capture-capable server TTS provider." },
+  { name: "Kokoro-ready / GLM / OpenAI-compatible / Ollama adapters", status: "prepared", detail: "Server endpoints configured by environment; no model or paid key bundled." },
+  { name: "RSVP speed reading with ORP", status: "working", detail: "Clause-aware pauses, WPM control, session history and keyboard controls." },
+  { name: "Document-grounded AI, strict mode, citations", status: "working", detail: "Server provider optional; deterministic local extractive fallback works offline." },
+  { name: "Smart Notes, flashcards, quizzes, FSRS reviews", status: "working", detail: "All generated items retain source references; ts-fsrs runs locally." },
+  { name: "Dictionary + vocabulary SRS", status: "working", detail: "Dictionary API with timeout, persistent cache and manual save fallback." },
+  { name: "Research desk: source cards, Crossref/OpenAlex, bibliography", status: "working", detail: "External APIs are optional and clearly separated from document evidence." },
+  { name: "Neon owner-scoped metadata sync", status: "prepared", detail: "SQL migrations and Worker API; PDFs, chat and audio remain local." },
+  { name: "PWA offline shell", status: "working", detail: "Manifest and cache-first service worker for app assets and brand files." },
+  { name: "OCR for scanned PDFs", status: "later", detail: "Import warns when no PDF text layer is found; no OCR engine bundled." },
+  { name: "Mind maps, EPUB M4B chapters, handwriting, collaborative research", status: "later", detail: "Data model and extension points exist; no visible fake controls are shipped." },
+];
 
-export function sortDocuments(docs: StoredDocument[], sort: LibrarySort): StoredDocument[] {
-  const copy = [...docs];
-  switch (sort) {
-    case "title":
-      return copy.sort((a, b) => a.title.localeCompare(b.title));
-    case "author":
-      return copy.sort((a, b) => (a.author ?? "").localeCompare(b.author ?? ""));
-    case "added":
-      return copy.sort((a, b) => b.addedAt - a.addedAt);
-    case "opened":
-      return copy.sort((a, b) => (b.lastOpenedAt ?? 0) - (a.lastOpenedAt ?? 0));
-    case "progress":
-      return copy.sort((a, b) => b.readingProgressPct - a.readingProgressPct);
-  }
-}
-
-export function queryLibrary(docs: StoredDocument[], q: LibraryQuery): StoredDocument[] {
-  let out = docs.filter((d) => matchesFilter(d, q.filter ?? "all"));
-  if (q.collectionId) out = out.filter((d) => d.collectionIds.includes(q.collectionId!));
-  if (q.search) {
-    const needle = q.search.toLowerCase();
-    out = out.filter(
-      (d) =>
-        d.title.toLowerCase().includes(needle) ||
-        (d.author ?? "").toLowerCase().includes(needle) ||
-        d.filename.toLowerCase().includes(needle),
-    );
-  }
-  return sortDocuments(out, q.sort ?? "added");
-}
-
-/**
- * Update a document's reading progress while keeping the value monotonic where
- * it makes sense (you cannot un-finish a finished book by scrolling back a bit).
- */
-export function computeProgress(
-  prev: number,
-  page: number,
-  totalPages: number,
-): number {
-  if (!totalPages || totalPages <= 0) return prev;
-  const pct = Math.min(100, Math.round((page / totalPages) * 100));
-  return Math.max(prev, pct);
-}
-
-/** Deterministic duplicate detection key from a content hash. */
-export function duplicateKey(hash: string): string {
-  return `dup:${hash.slice(0, 16)}`;
+export function statusLabel(status: FeatureStatus): string {
+  return { working: "Working", partial: "Partial", prepared: "Prepared", later: "Later" }[status];
 }

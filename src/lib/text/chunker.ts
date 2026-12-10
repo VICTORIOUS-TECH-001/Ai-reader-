@@ -1,122 +1,132 @@
-// Sentence/paragraph-aware text chunking for TTS and audiobook generation.
-//
-// Logic distilled from how browser read-aloud tools (e.g. Awaaz) and
-// OpenReader approach long-form narration:
-//   1. Normalise whitespace / repair broken line wraps.
-//   2. Split into sentences.
-//   3. Merge short sentences and cap chunks at a safe character budget so a
-//      single TTS call never exceeds the model's context window. We never split
-//      in the middle of a word, citation, case name or sentence.
-//   4. Optionally force paragraph / heading pauses (the "pause policy").
-//
-// This is original logic inspired by those projects — not a copy of their code.
+// Clause-aware chunking inspired by the playback architecture studied in Awaaz
+// and OpenReader, implemented independently for this app.
+import { splitSentences } from "./tokenizer";
 
-import { isCitationLike, repairLineWraps, splitSentences, splitWords } from "./tokenizer";
+export const DEFAULT_MAX_CHARS = 280;
+export const DEFAULT_MIN_CHARS = 30;
+export const FIRST_CHUNK_MAX = 100;
 
-export interface ChunkOptions {
-  /** Maximum characters per TTS call. Kokoro comfortably handles ~200-500. */
-  maxChars?: number;
-  /** Merge sentences shorter than this into the following chunk. */
-  minChars?: number;
-  /** Insert an explicit pause marker between paragraphs. */
-  paragraphPause?: boolean;
-  /** When true, never merge across a detected legal citation boundary. */
-  legalMode?: boolean;
-}
-
-export interface NarrationChunk {
+export interface SpeakChunk {
+  id: string;
   index: number;
   text: string;
-  sentenceCount: number;
-  /** Word spans within the chunk, used for proportional sync highlighting. */
-  words: string[];
+  page?: number;
+  chapter?: string;
+  paragraphIndex: number;
+  offset: number;
+  hash: string;
 }
 
-const DEFAULTS: Required<ChunkOptions> = {
-  maxChars: 400,
-  minChars: 30,
-  paragraphPause: true,
-  legalMode: false,
-};
-
-export function normalizeForSpeech(text: string): string {
-  return repairLineWraps(text)
-    .replace(/\s+/g, " ")
-    .trim();
-}
-
-/**
- * Build narration chunks from raw document text.
- * The output order is stable and contiguous — required so that generated audio
- * can later be concatenated into a single audiobook in the correct order.
- */
-export function buildNarrationChunks(
-  rawText: string,
-  opts: ChunkOptions = {},
-): NarrationChunk[] {
-  const o = { ...DEFAULTS, ...opts };
-  const cleaned = normalizeForSpeech(rawText);
-  if (!cleaned) return [];
-
-  // Treat paragraph breaks as hard boundaries so a pause can be inserted and a
-  // citation never bleeds across a chunk.
-  const paragraphs = cleaned.split(/\n{2,}/).map((p) => p.trim()).filter(Boolean);
-
-  const sentences: string[] = [];
-  for (const para of paragraphs) {
-    const parts = splitSentences(para);
-    for (const s of parts) sentences.push(s);
+export function fnv1a(input: string): string {
+  let hash = 0x811c9dc5;
+  for (let i = 0; i < input.length; i++) {
+    hash ^= input.charCodeAt(i);
+    hash = Math.imul(hash, 0x01000193);
   }
+  return (hash >>> 0).toString(16).padStart(8, "0");
+}
 
-  const chunks: NarrationChunk[] = [];
-  let buffer = "";
+function splitAtBoundary(text: string, maxChars: number): [string, string] {
+  if (text.length <= maxChars) return [text, ""];
+  const window = text.slice(0, maxChars);
+  const candidates = [
+    window.lastIndexOf("; "),
+    window.lastIndexOf(", "),
+    window.lastIndexOf(" — "),
+    window.lastIndexOf(" – "),
+    window.lastIndexOf(" "),
+  ].filter((index) => index >= Math.floor(maxChars * 0.55));
+  const at = candidates.length ? Math.max(...candidates) + 1 : maxChars;
+  return [text.slice(0, at).trimEnd(), text.slice(at).trimStart()];
+}
 
-  const flush = () => {
-    const text = buffer.trim();
-    if (!text) return;
-    chunks.push({
-      index: chunks.length,
+function segmentLongSentence(sentence: string, maxChars: number): string[] {
+  const out: string[] = [];
+  let rest = sentence.trim();
+  while (rest.length > maxChars) {
+    const [head, tail] = splitAtBoundary(rest, maxChars);
+    if (!head || head === rest) break;
+    out.push(head);
+    rest = tail;
+  }
+  if (rest) out.push(rest);
+  return out;
+}
+
+export function chunkText(
+  source: string,
+  options: {
+    maxChars?: number;
+    minChars?: number;
+    firstChunkMax?: number;
+    page?: number;
+    chapter?: string;
+    baseOffset?: number;
+  } = {},
+): SpeakChunk[] {
+  const maxChars = options.maxChars ?? DEFAULT_MAX_CHARS;
+  const minChars = options.minChars ?? DEFAULT_MIN_CHARS;
+  const firstMax = options.firstChunkMax ?? FIRST_CHUNK_MAX;
+  const out: SpeakChunk[] = [];
+  const paragraphs = source.split(/\n{2,}/);
+  let runningOffset = options.baseOffset ?? 0;
+  let pending = "";
+
+  const flush = (paragraphIndex: number, offset: number) => {
+    if (!pending.trim()) return;
+    const text = pending.trim();
+    out.push({
+      id: `chunk_${out.length}`,
+      index: out.length,
       text,
-      sentenceCount: splitSentences(text).length,
-      words: splitWords(text),
+      page: options.page,
+      chapter: options.chapter,
+      paragraphIndex,
+      offset,
+      hash: fnv1a(text),
     });
-    buffer = "";
+    pending = "";
   };
 
-  for (let i = 0; i < sentences.length; i++) {
-    const sentence = sentences[i];
-    const wouldExceed = buffer.length > 0 && buffer.length + sentence.length + 1 > o.maxChars;
-
-    if (wouldExceed) {
-      flush();
+  for (let paragraphIndex = 0; paragraphIndex < paragraphs.length; paragraphIndex++) {
+    const paragraph = paragraphs[paragraphIndex].replace(/\s+/g, " ").trim();
+    if (!paragraph) {
+      runningOffset += 2;
+      continue;
     }
-
-    const shortSentence = sentence.length < o.minChars;
-    const citationBoundary = o.legalMode && sentence.split(/\s+/).some(isCitationLike);
-    const joinable =
-      buffer.length > 0 &&
-      (shortSentence || citationBoundary) &&
-      buffer.length + sentence.length + 1 <= o.maxChars;
-
-    if (joinable) {
-      // Merge into the current buffer rather than starting a fragment.
-      buffer = `${buffer} ${sentence}`;
-    } else {
-      flush();
-      buffer = sentence;
+    const sentences = splitSentences(paragraph);
+    for (const sentence of sentences) {
+      const sentenceLimit = out.length === 0 ? firstMax : maxChars;
+      for (const piece of segmentLongSentence(sentence, sentenceLimit)) {
+        const limit = out.length === 0 ? firstMax : maxChars;
+        if (pending && (pending.length + 1 + piece.length > limit || pending.length >= minChars * 2)) {
+          flush(paragraphIndex, runningOffset);
+        }
+        pending = pending ? `${pending} ${piece}` : piece;
+        if (pending.length >= limit) flush(paragraphIndex, runningOffset);
+        runningOffset += piece.length + 1;
+      }
     }
+    if (pending.length >= minChars) flush(paragraphIndex, runningOffset);
+    runningOffset += paragraph.length + 2;
   }
-  flush();
-
-  return chunks;
+  flush(paragraphs.length, runningOffset);
+  return out;
 }
 
-/**
- * Estimate the spoken duration of a chunk (ms) from its word count.
- * ~2.6 words/sec is a reasonable English narration average at 1.0x speed.
- */
-export function estimateDurationMs(text: string, speed = 1): number {
-  const words = splitWords(text).length;
-  const ms = (words / 2.6) * 1000;
-  return Math.round((ms / speed) * 1000) / 1000;
+export function chunkDocument(
+  source: string,
+  options: { pageText?: string[]; chapters?: Array<{ title: string; text?: string }> } = {},
+): SpeakChunk[] {
+  if (options.pageText?.length) {
+    return options.pageText.flatMap((text, index) =>
+      chunkText(text, { page: index + 1, baseOffset: index * 100_000 }),
+    );
+  }
+  if (options.chapters?.length) {
+    return options.chapters.flatMap((chapter, index) =>
+      chunkText(chapter.text ?? "", { chapter: chapter.title, baseOffset: index * 100_000 }),
+    );
+  }
+  return chunkText(source);
 }

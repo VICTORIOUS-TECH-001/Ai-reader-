@@ -1,7 +1,14 @@
-import { KokoroProvider } from "./kokoro";
+import type { TTSMode, TTSProvider } from "./types";
 import { SpeechSynthesisProvider } from "./speechSynthesis";
-import type { TTSProvider } from "./types";
+import { ServerTTSProvider } from "./kokoro";
 
-export function buildProvider(kind: "kokoro" | "speech-synthesis"): TTSProvider {
-  return kind === "kokoro" ? new KokoroProvider() : new SpeechSynthesisProvider();
+const browser = new SpeechSynthesisProvider();
+const server = new ServerTTSProvider();
+
+export function getTTSProvider(mode: TTSMode): TTSProvider {
+  return mode === "server" ? server : browser;
+}
+
+export function getVoiceLabel(mode: TTSMode, voiceId: string): string {
+  return mode === "server" ? `${voiceId} · self-hosted` : voiceId || "System default";
 }

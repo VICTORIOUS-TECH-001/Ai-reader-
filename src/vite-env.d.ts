@@ -1,4 +1,5 @@
 /// <reference types="vite/client" />
+/// <reference types="@testing-library/jest-dom/vitest" />
 
 declare module "*?url" {
   const src: string;
@@ -6,16 +7,12 @@ declare module "*?url" {
 }
 
 interface ImportMetaEnv {
-  readonly VITE_NEON_DATABASE_URL?: string;
-  readonly VITE_AI_PROVIDER?: string;
-  readonly VITE_AI_BASE_URL?: string;
-  readonly VITE_AI_API_KEY?: string;
-  readonly VITE_AI_MODEL?: string;
+  readonly VITE_API_BASE_URL?: string;
+  readonly VITE_AI_MODE?: "local" | "server" | "ollama";
+  readonly VITE_TTS_MODE?: "server" | "browser";
   readonly VITE_OLLAMA_BASE_URL?: string;
-  readonly VITE_GLM_BASE_URL?: string;
-  readonly VITE_GLM_API_KEY?: string;
-  readonly VITE_KOKORO_MODEL?: string;
-  readonly VITE_KOKORO_REMOTE_URL?: string;
+  readonly VITE_OLLAMA_MODEL?: string;
+  readonly VITE_DICTIONARY_API?: string;
 }
 
 interface ImportMeta {

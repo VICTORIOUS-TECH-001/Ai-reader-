@@ -1,92 +1,109 @@
-// Text segmentation utilities.
-//
-// Used by the speed reader, the TTS chunker, the audiobook pipeline and the
-// quiz/flashcard generators. We prefer Intl.Segmenter (granularity "sentence")
-// and fall back to a regex-based segmenter where it is unavailable (older
-// runtimes / Node without full-icu).
-
-export type SegmentUnit = "word" | "sentence" | "paragraph";
-
-let sentenceSeg: Intl.Segmenter | null | undefined;
-let wordSeg: Intl.Segmenter | null | undefined;
-
-function getSegmenter(unit: "word" | "sentence"): Intl.Segmenter | null {
-  if (unit === "sentence") {
-    if (sentenceSeg !== undefined) return sentenceSeg;
-    try {
-      sentenceSeg = new Intl.Segmenter(undefined, { granularity: "sentence" });
-    } catch {
-      sentenceSeg = null;
-    }
-    return sentenceSeg;
-  }
-  if (wordSeg !== undefined) return wordSeg;
-  try {
-    wordSeg = new Intl.Segmenter(undefined, { granularity: "word" });
-  } catch {
-    wordSeg = null;
-  }
-  return wordSeg;
+// Text normalization and tokenization. Abbreviations, citations, hyphenated
+// line wraps, numbers, URLs and legal references survive as single tokens.
+export function repairLineWraps(text: string): string {
+  return text
+    .replace(/\r\n?/g, "\n")
+    .replace(/­/g, "")
+    .replace(/([A-Za-z])-\n([A-Za-z])/g, "$1$2")
+    .replace(/([\p{L}\p{N}])\n([\p{L}\p{N}])/gu, (_, a: string, b: string) =>
+      /[.!?:;]/.test(a) ? `${a}\n${b}` : `${a} ${b}`,
+    )
+    .replace(/[ \t]+/g, " ");
 }
 
+const ABBREVIATIONS = new Set([
+  "dr", "mr", "mrs", "ms", "prof", "sr", "jr", "st", "mt", "vs", "etc", "e.g", "i.e",
+  "fig", "no", "vol", "pp", "para", "art", "sec", "inc", "ltd", "co", "u.s", "u.k",
+  "hon", "rev", "gen", "col", "capt", "sgt", "esq", "approx", "cf", "ibid", "id",
+]);
+
+const CITATION_RE = /^(?:\d+\s+[A-Z][\w.'&-]*(?:\s+[A-Z][\w.'&-]*){0,4}\s+)?\d+\s+[A-Z][\w.'&-]*\s+\d+$|^\d+\s+U\.S\.C\.\s+§+\s*\d+|^\d+\s+S\.\s*Ct\.\s+\d+|^\d+\s+F\.\s*(?:2d|3d|4th)\s+\d+/;
+
 export function splitSentences(text: string): string[] {
-  const seg = getSegmenter("sentence");
-  if (seg) {
-    const out: string[] = [];
-    for (const part of seg.segment(text)) {
-      if (part.isWordLike || part.segment.trim().length) out.push(part.segment);
-    }
-    return out.map((s) => s.trim()).filter(Boolean);
+  const normalized = repairLineWraps(text);
+  const out: string[] = [];
+  let current = "";
+  const parts = normalized.split(/([.!?]+["')\]]?\s+|[\n]{2,})/);
+  for (let partIndex = 0; partIndex < parts.length; partIndex++) {
+    const part = parts[partIndex];
+    if (!part) continue;
+    current += part;
+    const isBreak = /[.!?]+["')\]]?\s+$/.test(part) || /\n{2,}/.test(part);
+    if (!isBreak) continue;
+    const trimmed = current.trim();
+    const words = trimmed.split(/\s+/);
+    const last = words[words.length - 1]?.replace(/[.!?]+["')\]]?$/, "").toLowerCase() ?? "";
+    const next = parts[partIndex + 1] ?? "";
+    const startsLower = /^\s*[a-z]/.test(next);
+    const numericNext = /^\s*\d/.test(next);
+    const abbrev = ABBREVIATIONS.has(last) || /^[A-Z]\.?$/.test(last);
+    const citation = CITATION_RE.test(trimmed.replace(/[.!?]$/, ""));
+    if (abbrev || citation || startsLower || numericNext) continue;
+    if (trimmed.length > 1) out.push(trimmed);
+    current = "";
   }
-  // Fallback: split on sentence boundaries, then re-attach trailing punctuation.
-  return text
-    .replace(/\s+/g, " ")
-    .match(/[^.!?]+[.!?]*\s*/g)
-    ?.map((s) => s.trim())
-    .filter(Boolean) ?? [text.trim()].filter(Boolean);
+  if (current.trim().length > 1) out.push(current.trim());
+  return out;
 }
 
 export function splitWords(text: string): string[] {
-  const seg = getSegmenter("word");
-  if (seg) {
-    const out: string[] = [];
-    for (const part of seg.segment(text)) {
-      if (part.isWordLike) out.push(part.segment);
-    }
-    return out;
+  return text.match(/[\p{L}\p{N}]+(?:['’-][\p{L}\p{N}]+)*|[^\s]/gu) ?? [];
+}
+
+export function isSpeakable(text: string): boolean {
+  return /[\p{L}\p{N}]/u.test(text);
+}
+
+export interface Token {
+  text: string;
+  index: number;
+  start: number;
+  end: number;
+  isWord: boolean;
+  pause: number;
+  emphasis: number;
+  orp: number;
+}
+
+export function tokenize(text: string): Token[] {
+  const tokens: Token[] = [];
+  const regex = /[\p{L}\p{N}]+(?:['’-][\p{L}\p{N}]+)*(?:[.,!?;:…](?:["')\]]+)?)*|https?:\/\/[^\s]+|[^\s]/gu;
+  let match: RegExpExecArray | null;
+  let index = 0;
+  while ((match = regex.exec(text))) {
+    const word = match[0];
+    const isWord = /^[\p{L}\p{N}]/u.test(word);
+    const length = isWord ? word.replace(/[^\p{L}\p{N}]/gu, "").length : 1;
+    const punctuationPause = /[.!?]$/.test(word)
+      ? 1.9
+      : /[,;:]$/.test(word)
+        ? 1.4
+        : /[—–]$/.test(word)
+          ? 1.3
+          : 1;
+    const clausePause = /^(however|therefore|moreover|nevertheless|furthermore|although)$/i.test(word)
+      ? 1.2
+      : 1;
+    tokens.push({
+      text: word,
+      index: index++,
+      start: match.index,
+      end: match.index + word.length,
+      isWord,
+      pause: punctuationPause * clausePause * (length > 12 ? 1.25 : 1),
+      emphasis: /^[A-Z]{2,}$/.test(word) ? 1.1 : 1,
+      orp: Math.min(4, Math.floor(length / 2)),
+    });
   }
-  return text.split(/\s+/).filter(Boolean);
+  return tokens;
 }
 
-export function splitParagraphs(text: string): string[] {
-  return text
-    .split(/\n{1,}/)
-    .map((p) => p.replace(/\s+/g, " ").trim())
-    .filter(Boolean);
-}
-
-/**
- * Lightweight sentence boundary normalization for extracted document text.
- * PDF text extraction often splits/merges lines arbitrarily; this repairs the
- * most common defects WITHOUT altering the actual meaning of the text.
- */
-export function repairLineWraps(text: string): string {
-  return text
-    // join words split across a line break by a hyphen
-    .replace(/(\w)-\n(\w)/g, "$1$2")
-    // collapse single newlines inside a sentence to a space, keep paragraph breaks
-    .replace(/(?<!\n)\n(?!\n)/g, " ")
-    .replace(/[ \t]{2,}/g, " ")
-    .trim();
-}
-
-/**
- * Heuristic to detect whether a fragment looks like a legal/statutory citation
- * (e.g. "§ 14(2)", "Art. 5", "R v Smith [1992] 1 WLR 22", "42 U.S.C. § 1983").
- * Used by the legal reading mode so the TTS chunker never splits a citation.
- */
-export function isCitationLike(token: string): boolean {
-  return /\b(§|art\.?|article|s\.|sec\.?|section|u\.s\.c\.|r\.? v\.?|v\.|\[\d{4}\]|vol\.?|no\.?)\b/i.test(
-    token,
-  );
+export function formatORP(word: string): { before: string; focus: string; after: string } {
+  const letters = [...word];
+  const pivot = Math.min(letters.length - 1, Math.floor((letters.length - 1) / 3));
+  return {
+    before: letters.slice(0, pivot).join(""),
+    focus: letters[pivot] ?? "",
+    after: letters.slice(pivot + 1).join(""),
+  };
 }

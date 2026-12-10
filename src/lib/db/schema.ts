@@ -1,63 +1,120 @@
-import Dexie, { type Table } from "dexie";
+import Dexie, { type EntityTable } from "dexie";
 import type {
+  AIConversation,
   Annotation,
-  AudioJob,
-  BinaryBlob,
+  AudioChunk,
+  Audiobook,
   Bookmark,
-  ChatConversation,
-  Collection,
   Flashcard,
+  Quiz,
+  QuizAttempt,
+  ReadingSession,
   StoredDocument,
-  VocabEntry,
+  StudyNote,
+  UserPreferences,
+  VocabularyEntry,
 } from "@/types";
 
-// Fire Counsel Reader — local-first persistence.
-//
-// Everything the user owns (PDFs as binary blobs, chat history, annotations,
-// flashcards, generated audio) lives in the browser via IndexedDB. This is
-// intentional: the prompt requires "user pdf and chat history in local storage".
-// A small Neon adapter (neonSync.ts) can optionally mirror metadata, but the app
-// is fully functional offline with zero server dependencies.
+export const DB_NAME = "fire-counsel-ai-reader";
+export const DB_VERSION = 3;
 
-export class CounselDB extends Dexie {
-  documents!: Table<StoredDocument, string>;
-  collections!: Table<Collection, string>;
-  bookmarks!: Table<Bookmark, string>;
-  annotations!: Table<Annotation, string>;
-  flashcards!: Table<Flashcard, string>;
-  conversations!: Table<ChatConversation, string>;
-  vocab!: Table<VocabEntry, string>;
-  audioJobs!: Table<AudioJob, string>;
-  binaries!: Table<BinaryBlob, string>;
-  // Simple key/value settings store (theme, provider config, last view, etc.)
-  kv!: Table<{ key: string; value: unknown }, string>;
+export class ReaderDatabase extends Dexie {
+  documents!: EntityTable<StoredDocument, "id">;
+  binaryAssets!: EntityTable<{
+    id: string;
+    documentId: string;
+    data?: ArrayBuffer;
+    blob?: Blob;
+    mimeType?: string;
+    kind: string;
+    updatedAt: number;
+  }, "id">;
+  annotations!: EntityTable<Annotation, "id">;
+  bookmarks!: EntityTable<Bookmark, "id">;
+  notes!: EntityTable<StudyNote, "id">;
+  flashcards!: EntityTable<Flashcard, "id">;
+  quizzes!: EntityTable<Quiz, "id">;
+  quizAttempts!: EntityTable<QuizAttempt, "id">;
+  conversations!: EntityTable<AIConversation, "id">;
+  vocabulary!: EntityTable<VocabularyEntry, "id">;
+  audiobooks!: EntityTable<Audiobook, "id">;
+  audioChunks!: EntityTable<AudioChunk, "id">;
+  readingSessions!: EntityTable<ReadingSession, "id">;
+  preferences!: EntityTable<UserPreferences, "id">;
+  meta!: EntityTable<{ key: string; value: unknown; updatedAt: number }, "key">;
 
   constructor() {
-    super("fire-counsel-reader");
+    super(DB_NAME);
+    // Version 1 is the imported baseline schema; retain it so existing users
+    // upgrade rather than lose data. Version 3 adds owner scope + new entities.
     this.version(1).stores({
-      documents:
-        "id, hash, title, format, addedAt, lastOpenedAt, status, favourite, readingProgressPct",
-      collections: "id, name, createdAt",
-      bookmarks: "id, docId, page, createdAt",
-      annotations: "id, docId, page, createdAt, type",
-      flashcards: "id, docId, createdAt, tags",
-      conversations: "id, docId, updatedAt",
-      vocab: "id, word, language, nextReviewAt, createdAt",
-      audioJobs: "id, docId, status, createdAt",
-      binaries: "key, createdAt",
-      kv: "key",
+      documents: "id, title, format, createdAt, updatedAt, hash, lastOpenedAt",
+      annotations: "id, documentId, page, createdAt, type",
+      bookmarks: "id, documentId, page, createdAt",
+      notes: "id, documentId, createdAt, updatedAt, type",
+      flashcards: "id, documentId, dueAt, createdAt, updatedAt",
+      audiobooks: "id, documentId, createdAt, updatedAt, status",
+      preferences: "id",
     });
+    this.version(2)
+      .stores({
+        documents: "id, ownerId, title, format, createdAt, updatedAt, hash, lastOpenedAt, status, deletedAt",
+        binaryAssets: "id, documentId, kind, updatedAt",
+        annotations: "id, ownerId, documentId, page, createdAt, type, deletedAt",
+        bookmarks: "id, ownerId, documentId, page, createdAt",
+        notes: "id, ownerId, documentId, createdAt, updatedAt, type, deletedAt",
+        flashcards: "id, ownerId, documentId, dueAt, createdAt, updatedAt, deletedAt",
+        audiobooks: "id, ownerId, documentId, createdAt, updatedAt, status",
+        audioChunks: "id, ownerId, audiobookId, chunkIndex, status, textHash, settingsHash",
+        preferences: "id, ownerId",
+      })
+      .upgrade(async (tx) => {
+        const owner = ownerId();
+        for (const table of ["documents", "annotations", "bookmarks", "notes", "flashcards", "audiobooks", "audioChunks", "preferences"]) {
+          await tx.table(table).toCollection().modify((record: { ownerId?: string }) => {
+            if (!record.ownerId) record.ownerId = owner;
+          });
+        }
+      });
+    this.version(3)
+      .stores({
+        documents: "id, ownerId, title, format, createdAt, updatedAt, hash, lastOpenedAt, status, deletedAt",
+        binaryAssets: "id, documentId, kind, updatedAt",
+        annotations: "id, ownerId, documentId, page, createdAt, type, deletedAt",
+        bookmarks: "id, ownerId, documentId, page, createdAt",
+        notes: "id, ownerId, documentId, createdAt, updatedAt, type, deletedAt",
+        flashcards: "id, ownerId, documentId, dueAt, createdAt, updatedAt, deletedAt",
+        audiobooks: "id, ownerId, documentId, createdAt, updatedAt, status",
+        audioChunks: "id, ownerId, audiobookId, chunkIndex, status, textHash, settingsHash",
+        readingSessions: "id, ownerId, documentId, mode, startedAt",
+        vocabulary: "id, ownerId, word, language, nextReviewAt, createdAt",
+        quizzes: "id, ownerId, documentId, createdAt",
+        quizAttempts: "id, ownerId, quizId, createdAt",
+        conversations: "id, ownerId, documentId, createdAt, updatedAt",
+        preferences: "id, ownerId",
+        meta: "key, updatedAt",
+      })
+      .upgrade(async (tx) => {
+        const owner = ownerId();
+        for (const table of ["documents", "annotations", "bookmarks", "notes", "flashcards", "audiobooks", "audioChunks", "preferences"]) {
+          await tx.table(table).toCollection().modify((record: { ownerId?: string }) => {
+            if (!record.ownerId) record.ownerId = owner;
+          });
+        }
+      });
   }
 }
 
-export const db = new CounselDB();
+export const db = new ReaderDatabase();
 
-// --- key/value helpers ---------------------------------------------------
-export async function kvGet<T>(key: string, fallback: T): Promise<T> {
-  const row = await db.kv.get(key);
-  return row ? (row.value as T) : fallback;
-}
-
-export async function kvSet<T>(key: string, value: T): Promise<void> {
-  await db.kv.put({ key, value });
+export function ownerId(): string {
+  const key = "fc-reader:owner-id";
+  const existing = localStorage.getItem(key);
+  if (existing) return existing;
+  const value =
+    typeof crypto !== "undefined" && "randomUUID" in crypto
+      ? crypto.randomUUID()
+      : `local-${Date.now()}-${Math.random().toString(36).slice(2)}`;
+  localStorage.setItem(key, value);
+  return value;
 }

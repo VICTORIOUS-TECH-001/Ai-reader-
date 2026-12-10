@@ -1,63 +1,25 @@
-// Synchronized narration timing (OpenReader-style).
-//
-// True phoneme-level alignment requires model-internal durations that browser
-// kokoro-js does not reliably expose. Instead we use segment-level generation:
-// each narration chunk is turned into one audio buffer, and we align words to
-// that buffer proportionally by character length. This yields robust, stable
-// word-level highlighting and accurate subtitles without fragile heuristics.
-//
-// The plan is ordered and contiguous so that a later export concatenates audio
-// and offsets in the correct sequence.
+// Best-effort text/audio alignment for provider boundary events. It is only a
+// visual aid: exact word timings are unavailable in Web Speech Synthesis.
+import { splitWords } from "@/lib/text/tokenizer";
 
 export interface WordTiming {
   word: string;
-  startMs: number;
-  endMs: number;
+  start: number;
+  end: number;
 }
 
-export interface SegmentAudio {
-  index: number;
-  text: string;
-  words: string[];
-  audio: Float32Array; // mono PCM, -1..1
-  sampleRate: number;
-  durationMs: number;
-  wordTimings: WordTiming[]; // relative to segment start
-}
-
-/**
- * Distribute a segment's duration across its words by character length.
- * Punctuation-bearing words get a small extra slice so pauses feel natural.
- */
-export function buildWordTimings(words: string[], durationMs: number): WordTiming[] {
-  if (words.length === 0) return [];
-  const weights = words.map((w) => {
-    let weight = Math.max(1, w.length);
-    if (/[.!?:;]$/.test(w)) weight += 3; // trailing punctuation => pause
-    else if (/[,)]$/.test(w)) weight += 1.5;
-    return weight;
-  });
-  const total = weights.reduce((a, b) => a + b, 0) || 1;
-  const out: WordTiming[] = [];
+export function estimateWordTimings(text: string, durationMs: number, speed = 1): WordTiming[] {
+  const words = splitWords(text);
+  const scale = durationMs / Math.max(1, words.reduce((sum, word) => sum + Math.max(1, word.length), 0));
   let cursor = 0;
-  for (let i = 0; i < words.length; i++) {
-    const dur = (weights[i] / total) * durationMs;
-    out.push({ word: words[i], startMs: cursor, endMs: cursor + dur });
-    cursor += dur;
-  }
-  // Normalise so the last word ends exactly at durationMs.
-  const drift = durationMs - cursor;
-  if (out.length && Math.abs(drift) > 0.5) {
-    out[out.length - 1].endMs += drift;
-  }
-  return out;
+  return words.map((word) => {
+    const length = Math.max(160, word.length * scale * 3.2) / speed;
+    const timing = { word, start: cursor, end: cursor + length };
+    cursor += length;
+    return timing;
+  });
 }
 
-/** Find the index of the word active at `elapsedMs` within a segment. */
-export function activeWordIndex(timings: WordTiming[], elapsedMs: number): number {
-  for (let i = 0; i < timings.length; i++) {
-    if (elapsedMs >= timings[i].startMs && elapsedMs < timings[i].endMs) return i;
-  }
-  if (elapsedMs >= (timings[timings.length - 1]?.endMs ?? 0)) return timings.length - 1;
-  return -1;
+export function wordAtTime(timings: WordTiming[], elapsedMs: number): number {
+  return timings.findIndex((timing) => elapsedMs >= timing.start && elapsedMs < timing.end);
 }

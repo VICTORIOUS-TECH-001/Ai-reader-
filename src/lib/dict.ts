@@ -1,51 +1,105 @@
-// Lightweight dictionary lookup using the free Dictionary API (dictionaryapi.dev).
-// Cached in-memory; falls back gracefully when offline or when no result exists.
-// AI-generated definitions are clearly separated in the UI by their source flag.
+import { db, ownerId } from "@/lib/db/schema";
+import type { VocabularyEntry } from "@/types";
+import { sha256 } from "./hash";
 
-export interface DictResult {
-  word: string;
+const ENDPOINT = (import.meta.env.VITE_DICTIONARY_API || "https://api.dictionaryapi.dev").replace(/\/$/, "");
+
+interface DictionaryApiEntry {
+  word?: string;
   phonetic?: string;
-  definitions: { partOfSpeech: string; meaning: string; example?: string }[];
+  meanings?: Array<{
+    partOfSpeech?: string;
+    definitions?: Array<{ definition?: string; example?: string }>;
+  }>;
 }
 
-const cache = new Map<string, DictResult | null>();
+export interface DictionaryResult {
+  word: string;
+  phonetic?: string;
+  definitions: string[];
+  partOfSpeech?: string;
+  examples: string[];
+  source: "cache" | "dictionary" | "local";
+}
 
-export async function lookupWord(word: string): Promise<DictResult | null> {
-  const w = word.trim().toLowerCase().replace(/[^a-z'-]/g, "");
-  if (!w) return null;
-  if (cache.has(w)) return cache.get(w)!;
+function cacheKey(word: string, language: string): string {
+  return `${language}:${word.trim().toLowerCase()}`;
+}
+
+export async function lookupWord(
+  word: string,
+  options: { signal?: AbortSignal; language?: string } = {},
+): Promise<DictionaryResult> {
+  const language = options.language || "en";
+  const clean = word.replace(/^[^\p{L}\p{N}]+|[^\p{L}\p{N}]+$/gu, "").trim();
+  if (!clean) throw new Error("Select a word first");
+  const key = cacheKey(clean, language);
+  const cached = await db.meta.get(`dict:${key}`);
+  if (cached?.value) return { ...(cached.value as DictionaryResult), source: "cache" };
+
+  const controller = new AbortController();
+  const timeout = setTimeout(() => controller.abort(), 8_000);
+  const onAbort = () => controller.abort();
+  options.signal?.addEventListener("abort", onAbort, { once: true });
   try {
-    const res = await fetch(`https://api.dictionaryapi.dev/api/v2/entries/en/${encodeURIComponent(w)}`);
-    if (!res.ok) {
-      cache.set(w, null);
-      return null;
-    }
-    const data = await res.json();
-    const first = Array.isArray(data) ? data[0] : null;
-    if (!first) {
-      cache.set(w, null);
-      return null;
-    }
-    const result: DictResult = {
-      word: first.word ?? w,
-      phonetic: first.phonetic,
-      definitions: [],
+    const response = await fetch(`${ENDPOINT}/api/v2/entries/${language}/${encodeURIComponent(clean)}`, {
+      signal: controller.signal,
+    });
+    if (!response.ok) throw new Error(`Dictionary lookup returned ${response.status}`);
+    const data = (await response.json()) as DictionaryApiEntry[];
+    const entry = data[0];
+    const definitions = (entry?.meanings ?? [])
+      .flatMap((meaning) => (meaning.definitions ?? []).map((definition) => definition.definition))
+      .filter((value): value is string => Boolean(value));
+    if (!definitions.length) throw new Error("No definition found");
+    const result: DictionaryResult = {
+      word: entry?.word ?? clean,
+      phonetic: entry?.phonetic,
+      definitions,
+      partOfSpeech: entry?.meanings?.[0]?.partOfSpeech,
+      examples: (entry?.meanings ?? [])
+        .flatMap((meaning) => (meaning.definitions ?? []).map((definition) => definition.example))
+        .filter((value): value is string => Boolean(value)),
+      source: "dictionary",
     };
-    for (const meaning of first.meanings ?? []) {
-      for (const def of meaning.definitions ?? []) {
-        result.definitions.push({
-          partOfSpeech: meaning.partOfSpeech,
-          meaning: def.definition,
-          example: def.example,
-        });
-        if (result.definitions.length >= 4) break;
-      }
-      if (result.definitions.length >= 4) break;
-    }
-    cache.set(w, result);
+    await db.meta.put({ key: `dict:${key}`, value: result, updatedAt: Date.now() });
     return result;
-  } catch {
-    cache.set(w, null);
-    return null;
+  } catch (error) {
+    if (options.signal?.aborted) throw error;
+    throw new Error(
+      `Dictionary unavailable: ${error instanceof Error ? error.message : String(error)}. You can still save the word to vocabulary for later.`,
+    );
+  } finally {
+    clearTimeout(timeout);
+    options.signal?.removeEventListener("abort", onAbort);
   }
+}
+
+export async function saveWord(
+  word: string,
+  result?: DictionaryResult,
+  context?: { documentId?: string; page?: number; context?: string },
+): Promise<VocabularyEntry> {
+  const clean = word.trim();
+  const id = await sha256(`vocab:${ownerId()}:${clean.toLowerCase()}`);
+  const existing = await db.vocabulary.get(id);
+  const entry: VocabularyEntry = {
+    word: result?.word ?? clean,
+    language: "en",
+    phonetic: result?.phonetic,
+    definitions: result?.definitions,
+    partOfSpeech: result?.partOfSpeech,
+    definition: result?.definitions?.[0],
+    examples: result?.examples,
+    source: result ? (result.source === "local" ? "local" : "dictionary") : "manual",
+    context: context?.context,
+    documentId: context?.documentId,
+    page: context?.page,
+    tags: [],
+    createdAt: existing?.createdAt ?? Date.now(),
+    ...existing,
+    id,
+  };
+  await db.vocabulary.put({ ...entry, ownerId: ownerId() } as VocabularyEntry);
+  return entry;
 }

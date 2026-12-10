@@ -1,9 +1,7 @@
-// AI provider abstraction — provider-neutral so the app can target GLM, an
-// OpenAI-compatible gateway, or a local Ollama server without changing callers.
-// API keys are NEVER sent to the browser bundle; they are injected at build time
-// via env vars and (in production) should be proxied through a server.
+// Provider-neutral AI types. Secrets are never part of client configuration:
+// GLM / OpenAI-compatible / Ollama keys live in the Cloudflare Worker env.
 
-export type AIProviderKind = "none" | "openai-compatible" | "ollama" | "glm";
+export type AIProviderKind = "local" | "server" | "ollama";
 
 export interface AIMessage {
   role: "system" | "user" | "assistant";
@@ -11,22 +9,33 @@ export interface AIMessage {
 }
 
 export interface AIConfig {
-  provider: AIProviderKind;
-  baseUrl?: string; // for openai-compatible / glm / ollama
-  apiKey?: string;
+  mode: AIProviderKind;
+  endpoint: string;
+  ollamaBaseUrl?: string;
   model?: string;
+  documentOnly: boolean;
+  label: string;
 }
 
 export interface ChatOptions {
   signal?: AbortSignal;
   onToken?: (delta: string) => void;
+  context?: string;
+  documentOnly?: boolean;
+  task?: string;
 }
 
 export interface AIProvider {
   id: AIProviderKind;
+  mode: AIProviderKind;
   label: string;
   isLocal: boolean;
-  /** True when no provider is configured (AI features are disabled). */
-  disabled?: boolean;
   chat(messages: AIMessage[], opts?: ChatOptions): Promise<string>;
+}
+
+export class LocalFallbackError extends Error {
+  constructor(message = "Server AI unavailable; use local tools") {
+    super(message);
+    this.name = "LocalFallbackError";
+  }
 }
