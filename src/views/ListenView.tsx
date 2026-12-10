@@ -1,227 +1,227 @@
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { useLiveQuery } from "dexie-react-hooks";
-import { Play, Pause, Square, Download, Wand2, Headphones, Loader2 } from "lucide-react";
-import { session } from "@/lib/docSession";
-import { useApp } from "@/store/appStore";
-import { buildProvider } from "@/lib/tts/getProvider";
-import { buildNarrationChunks } from "@/lib/text/chunker";
-import { NarrationEngine, type EngineState } from "@/lib/tts/engine";
-import { KOKORO_VOICES } from "@/lib/tts/types";
-import { db } from "@/lib/db/schema";
-import { getBlob, listAudioJobs, putAudioJob, putBlob } from "@/lib/db/localStore";
-import { Button, Spinner, EmptyState, Card } from "@/components/ui";
-import { formatDuration } from "@/lib/format";
-import type { AudioJob } from "@/types";
+import { Download, Headphones, Pause, Play, RefreshCw, SkipBack, SkipForward, Trash2 } from "lucide-react";
+import { Badge, Button, Card, ConfirmDialog, EmptyState, ProgressBar, Spinner } from "@/components/ui";
+import { exportAudioJob } from "@/lib/audio/export";
+import { listAudiobooks, listDocuments, deleteAudioJob } from "@/lib/db/localStore";
+import { formatDuration, formatRelative } from "@/lib/format";
+import { getTTSProvider } from "@/lib/tts/getProvider";
+import { audioEngine } from "@/lib/tts/engine";
+import type { TTSMode } from "@/lib/tts/types";
+import { useApp, usePlayerSnapshot } from "@/store/appStore";
 
 export function ListenView() {
-  const activeDocId = useApp((s) => s.activeDocId);
-  const tts = useApp((s) => s.tts);
-  const setTts = useApp((s) => s.setTts);
-  const doc = useLiveQuery(() => (activeDocId ? db.documents.get(activeDocId) : undefined), [activeDocId]);
+  const docs = useLiveQuery(() => listDocuments(), [], []);
+  const jobs = useLiveQuery(() => listAudiobooks(), [], []);
+  const activeDocument = useApp((state) => state.activeDocument);
+  const preferences = useApp((state) => state.preferences);
+  const updatePreferences = useApp((state) => state.updatePreferences);
+  const notify = useApp((state) => state.notify);
+  const player = usePlayerSnapshot();
+  const [docId, setDocId] = useState(activeDocument?.id ?? "");
+  const [mode, setMode] = useState<TTSMode>(preferences.ttsMode);
+  const [voiceId, setVoiceId] = useState(preferences.ttsVoice);
+  const [speed, setSpeed] = useState(preferences.ttsSpeed);
+  const [voices, setVoices] = useState<Array<{ id: string; name: string; language: string }>>([]);
+  const [fromPage, setFromPage] = useState(false);
+  const [confirmDelete, setConfirmDelete] = useState<string | null>(null);
+  const [busy, setBusy] = useState(false);
 
-  const engineRef = useRef<NarrationEngine | null>(null);
-  const [state, setState] = useState<EngineState>("idle");
-  const [progress, setProgress] = useState({ elapsed: 0, total: 0 });
-  const [activeSeg, setActiveSeg] = useState(0);
-  const [activeWord, setActiveWord] = useState(-1);
-  const [segments, setSegments] = useState<string[]>([]);
-  const [words, setWords] = useState<string[]>([]);
-  const [chunkProgress, setChunkProgress] = useState<{ done: number; total: number } | null>(null);
-  const [building, setBuilding] = useState(false);
-  const [error, setError] = useState<string | null>(null);
-
-  const jobs = useLiveQuery(() => listAudioJobs(activeDocId ?? undefined), [activeDocId], [] as AudioJob[]);
-
-  function ensureEngine() {
-    if (!engineRef.current) {
-      const engine = new NarrationEngine();
-      engine.setProvider(buildProvider(tts.provider));
-      engine.setCallbacks({
-        onState: setState,
-        onProgress: (e, t) => setProgress({ elapsed: e, total: t }),
-        onSegment: (s) => setActiveSeg(s),
-        onWord: (_s, w) => setActiveWord(w),
-        onEnded: () => {
-          setActiveWord(-1);
-        },
-      });
-      engineRef.current = engine;
-    } else {
-      engineRef.current.setProvider(buildProvider(tts.provider));
-    }
-    return engineRef.current;
-  }
-
-  const build = useCallback(async () => {
-    if (!doc || !activeDocId) return;
-    setBuilding(true);
-    setError(null);
-    setChunkProgress(null);
-    try {
-      const text = await session.ensureFullText();
-      const chunks = buildNarrationChunks(text, { maxChars: 400 });
-      if (chunks.length === 0) throw new Error("No text could be extracted from this document.");
-      const engine = ensureEngine();
-      await engine.prepare(chunks, {
-        voice: tts.voiceId,
-        speed: tts.speed,
-        persist: true,
-        onChunk: (done, total) => setChunkProgress({ done, total }),
-      });
-      setSegments(chunks.map((c) => c.text));
-      setWords(chunks[0]?.words ?? []);
-      // Persist the completed audiobook (WAV + manifest) and a job record.
-      const bundle = await engine.buildAudiobook({
-        title: doc.title,
-        author: doc.author,
-        voiceId: tts.voiceId,
-        speed: tts.speed,
-        docId: doc.id,
-        createdAt: Date.now(),
-      });
-      const jobId = `job_${Date.now()}`;
-      await putBlob(`audiobook:${jobId}.wav`, bundle.wav, "audio/wav");
-      await putBlob(`audiobook:${jobId}.vtt`, new Blob([bundle.vtt], { type: "text/vtt" }), "text/vtt");
-      await putBlob(`audiobook:${jobId}.manifest.json`, new Blob([bundle.manifest], { type: "application/json" }), "application/json");
-      const job: AudioJob = {
-        id: jobId,
-        docId: doc.id,
-        title: doc.title,
-        voiceId: tts.voiceId,
-        speed: tts.speed,
-        status: "done",
-        createdAt: Date.now(),
-        updatedAt: Date.now(),
-        chunks: chunks.map((c, i) => ({
-          id: `${jobId}_${i}`,
-          jobId,
-          index: i,
-          text: c.text,
-          textHash: "",
-          status: "done",
-          retryCount: 0,
-          durationMs: 0,
-        })),
-        outputFormat: "wav",
-        totalDurationMs: engine.getTotalMs(),
-      };
-      await putAudioJob(job);
-    } catch (e) {
-      setError((e as Error).message);
-    } finally {
-      setBuilding(false);
-    }
-  }, [doc, activeDocId, tts]);
-
-  // keep the transcript panel in sync with the active segment
   useEffect(() => {
-    const engine = engineRef.current;
-    if (engine) setWords(engine.getSegments()[activeSeg]?.words ?? []);
-  }, [activeSeg]);
+    if (!docId && docs?.[0]) setDocId(docs[0].id);
+    if (activeDocument?.id) setDocId(activeDocument.id);
+  }, [docs, activeDocument?.id, docId]);
 
-  function play() {
-    const engine = ensureEngine();
-    if (state === "paused") engine.resume();
-    else void engine.play();
+  useEffect(() => {
+    let cancelled = false;
+    async function loadVoices() {
+      const provider = getTTSProvider(mode);
+      const list = await provider.listVoices();
+      if (!cancelled) {
+        setVoices(list);
+        if (list.length && !list.some((voice) => voice.id === voiceId)) setVoiceId(list[0].id);
+      }
+    }
+    void loadVoices();
+    const onChange = () => void loadVoices();
+    if ("speechSynthesis" in window) window.speechSynthesis.addEventListener?.("voiceschanged", onChange);
+    return () => {
+      cancelled = true;
+      if ("speechSynthesis" in window) window.speechSynthesis.removeEventListener?.("voiceschanged", onChange);
+    };
+  }, [mode, voiceId]);
+
+  const selectedDoc = useMemo(() => (docs ?? []).find((doc) => doc.id === docId), [docs, docId]);
+  const currentPage = activeDocument?.id === docId ? activeDocument.progress.page ?? 1 : 1;
+
+  async function createJob() {
+    if (!selectedDoc) {
+      notify("Choose a document first", "error");
+      return;
+    }
+    setBusy(true);
+    try {
+      await updatePreferences({ ttsMode: mode, ttsVoice: voiceId, ttsSpeed: speed });
+      const sourceText = fromPage ? selectedDoc.pageText?.slice(Math.max(0, currentPage - 1)).join("\n\n") : undefined;
+      const job = await audioEngine.createJob(selectedDoc, {
+        mode,
+        voiceId,
+        speed,
+        sourceText,
+        page: fromPage ? currentPage : undefined,
+      });
+      notify(`${job.totalChunks} narration chunks prepared`, "success");
+      if (mode === "server") await audioEngine.prepare(job.id);
+    } catch (error) {
+      notify(error instanceof Error ? error.message : String(error), "error");
+    } finally {
+      setBusy(false);
+    }
   }
 
-  async function download(job: AudioJob) {
-    const wav = await getBlob(`audiobook:${job.id}.wav`);
-    if (!wav) return;
-    const url = URL.createObjectURL(wav);
-    const a = document.createElement("a");
-    a.href = url;
-    a.download = `${job.title}.wav`;
-    a.click();
-    URL.revokeObjectURL(url);
-  }
-
-  if (!doc) {
-    return <EmptyState icon={<Headphones size={40} className="text-counsel-muted" />} title="Open a document to listen" hint="Select a document from your Library first." />;
+  async function play(jobId: string) {
+    await audioEngine.play(jobId);
   }
 
   return (
-    <div className="flex flex-col h-full">
-      <header className="flex items-center justify-between px-6 py-4 border-b border-counsel-line">
-        <div>
-          <h1 className="text-lg font-semibold flex items-center gap-2"><Headphones size={18} /> Listen Studio</h1>
-          <p className="text-xs text-counsel-muted">{doc.title}</p>
-        </div>
-        <div className="flex items-center gap-2">
-          <select className="input w-44" value={tts.voiceId} onChange={(e) => setTts({ voiceId: e.target.value })}>
-            {KOKORO_VOICES.map((v) => (
-              <option key={v.id} value={v.id}>{v.label}</option>
-            ))}
-          </select>
-          <select className="input w-24" value={tts.speed} onChange={(e) => setTts({ speed: Number(e.target.value) })}>
-            {[0.75, 1, 1.25, 1.5, 2].map((s) => <option key={s} value={s}>{s}x</option>)}
-          </select>
-          <Button variant="primary" onClick={build} disabled={building}>
-            {building ? <Loader2 size={16} className="animate-spin" /> : <Wand2 size={16} />} {building ? "Generating…" : "Generate audiobook"}
-          </Button>
-        </div>
+    <div className="mx-auto max-w-6xl space-y-5 p-4 md:p-6">
+      <header>
+        <p className="text-xs font-semibold uppercase tracking-[0.2em] text-counsel-glow">Listen Vault</p>
+        <h1 className="mt-1 text-2xl font-semibold md:text-3xl">Resumable read-aloud jobs</h1>
+        <p className="mt-1 text-sm" style={{ color: "var(--muted)" }}>
+          Chunks, hashes, retry state and generated audio are saved locally. Browser speech works offline; WAV export requires a configured self-hosted TTS endpoint.
+        </p>
       </header>
 
-      <div className="flex-1 overflow-y-auto p-6 space-y-6">
-        {error && <div className="panel p-3 text-counsel-bad text-sm">{error}</div>}
-        {chunkProgress && (
-          <div className="text-sm text-counsel-ash flex items-center gap-2">
-            <Spinner /> Generating chunk {chunkProgress.done}/{chunkProgress.total}
+      <Card className="space-y-4">
+        <div className="grid gap-3 md:grid-cols-2 lg:grid-cols-4">
+          <label className="space-y-1">
+            <span className="label">Document</span>
+            <select className="input" value={docId} onChange={(event) => setDocId(event.target.value)}>
+              <option value="">Choose a document</option>
+              {(docs ?? []).map((doc) => <option key={doc.id} value={doc.id}>{doc.title}</option>)}
+            </select>
+          </label>
+          <label className="space-y-1">
+            <span className="label">Provider</span>
+            <select className="input" value={mode} onChange={(event) => setMode(event.target.value as TTSMode)}>
+              <option value="browser">Browser speech · offline</option>
+              <option value="server">Self-hosted TTS · Kokoro-ready</option>
+            </select>
+          </label>
+          <label className="space-y-1">
+            <span className="label">Voice</span>
+            <select className="input" value={voiceId} onChange={(event) => setVoiceId(event.target.value)}>
+              {voices.length === 0 && <option value="">System default</option>}
+              {voices.map((voice) => <option key={voice.id} value={voice.id}>{voice.name} ({voice.language})</option>)}
+            </select>
+          </label>
+          <label className="space-y-1">
+            <span className="label">Speed · {speed.toFixed(2)}×</span>
+            <input type="range" min="0.5" max="2" step="0.05" value={speed} onChange={(event) => setSpeed(Number(event.target.value))} className="w-full accent-[var(--accent)]" />
+          </label>
+        </div>
+        <div className="flex flex-wrap items-center gap-3">
+          <label className="flex items-center gap-2 text-sm">
+            <input type="checkbox" checked={fromPage} disabled={!selectedDoc?.pageText?.length} onChange={(event) => setFromPage(event.target.checked)} />
+            Start from current page ({currentPage})
+          </label>
+          <Button variant="primary" onClick={() => void createJob()} disabled={busy || !selectedDoc}>
+            {busy ? <Spinner label="Preparing" /> : <><Headphones size={16} /> Create narration job</>}
+          </Button>
+          <span className="text-xs" style={{ color: "var(--muted)" }}>
+            {mode === "browser" ? "Browser speech cannot be captured as audio; export includes manifest and text only." : "Server endpoint must return WAV/PCM audio; no model is downloaded automatically."}
+          </span>
+        </div>
+      </Card>
+
+      {player.jobId && (
+        <Card className="space-y-3 border-counsel-ember/50">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div>
+              <h2 className="font-semibold">Now playing · {player.title}</h2>
+              <p className="text-xs" style={{ color: "var(--muted)" }}>
+                Chunk {player.chunkIndex + 1} of {player.totalChunks} · {player.mode === "browser" ? "Browser speech" : "Self-hosted TTS"}
+              </p>
+            </div>
+            <Badge tone={player.isPlaying ? "good" : "ember"}>{player.isPlaying ? "Playing" : player.isPreparing ? "Preparing" : "Paused"}</Badge>
+          </div>
+          <ProgressBar value={player.totalChunks ? ((player.chunkIndex + 1) / player.totalChunks) * 100 : 0} label="Playback position" />
+          <input
+            type="range"
+            min={0}
+            max={Math.max(0, player.totalChunks - 1)}
+            value={player.chunkIndex}
+            onChange={(event) => void audioEngine.seek(Number(event.target.value))}
+            className="w-full accent-[var(--accent)]"
+            aria-label="Seek narration chunk"
+          />
+          <div className="flex flex-wrap items-center gap-2">
+            <Button onClick={() => void audioEngine.previous()} aria-label="Previous chunk"><SkipBack size={16} /></Button>
+            {player.isPlaying ? <Button variant="primary" onClick={() => audioEngine.pause()}><Pause size={16} /> Pause</Button> : <Button variant="primary" onClick={() => void audioEngine.resume()}><Play size={16} /> Resume</Button>}
+            <Button onClick={() => void audioEngine.next()} aria-label="Next chunk"><SkipForward size={16} /></Button>
+            <label className="ml-auto flex items-center gap-2 text-xs">
+              Rate {player.rate.toFixed(2)}×
+              <input type="range" min="0.5" max="2" step="0.05" value={player.rate} onChange={(event) => audioEngine.setRate(Number(event.target.value))} className="w-28 accent-[var(--accent)]" />
+            </label>
+          </div>
+          {player.error && <p className="text-sm text-counsel-bad" role="alert">{player.error}</p>}
+        </Card>
+      )}
+
+      <section className="space-y-3">
+        <h2 className="text-lg font-semibold">Saved jobs ({jobs?.length ?? 0})</h2>
+        {(jobs ?? []).length === 0 ? (
+          <Card><EmptyState icon="🎧" title="No narration jobs yet" hint="Create a job above. It will appear here with resumable progress." /></Card>
+        ) : (
+          <div className="grid gap-3 lg:grid-cols-2">
+            {[...(jobs ?? [])].sort((a, b) => b.updatedAt - a.updatedAt).map((job) => {
+              const progress = job.totalChunks ? (job.completedChunks / job.totalChunks) * 100 : 0;
+              return (
+                <Card key={job.id} className="space-y-3">
+                  <div className="flex items-start justify-between gap-2">
+                    <div className="min-w-0">
+                      <h3 className="truncate font-semibold">{job.title}</h3>
+                      <p className="text-xs" style={{ color: "var(--muted)" }}>
+                        {job.mode ?? "browser"} · {job.voiceId} · {formatRelative(job.updatedAt)} · {formatDuration(job.totalDurationMs)}
+                      </p>
+                    </div>
+                    <Badge tone={job.status === "error" ? "bad" : job.status === "ready" || job.status === "complete" ? "good" : "ember"}>{job.status}</Badge>
+                  </div>
+                  <div className="text-xs" style={{ color: "var(--muted)" }}>{job.completedChunks}/{job.totalChunks} chunks · {(job.speed ?? 1).toFixed(2)}×</div>
+                  <ProgressBar value={progress} label={`${job.title} generation progress`} />
+                  {job.error && <p className="text-xs text-counsel-bad">{job.error}</p>}
+                  <div className="flex flex-wrap gap-1.5">
+                    <Button className="px-2 py-1 text-xs" onClick={() => void audioEngine.loadJob(job.id)}>Load</Button>
+                    <Button className="px-2 py-1 text-xs" variant="primary" onClick={() => void play(job.id)}><Play size={13} /> Play</Button>
+                    {job.status === "error" || job.completedChunks < job.totalChunks ? (
+                      <Button className="px-2 py-1 text-xs" onClick={() => void audioEngine.retryFailed(job.id)}><RefreshCw size={13} /> Retry</Button>
+                    ) : null}
+                    <Button className="px-2 py-1 text-xs" onClick={() => void exportAudioJob(job.id).then((result) => notify(`${result.filename} exported${result.hasAudio ? "" : " · no audio capture available"}`, "success")).catch((error: Error) => notify(error.message, "error"))}><Download size={13} /> Export ZIP</Button>
+                    <Button className="ml-auto px-2 py-1 text-xs" variant="ghost" aria-label={`Delete ${job.title}`} onClick={() => setConfirmDelete(job.id)}><Trash2 size={13} /></Button>
+                  </div>
+                </Card>
+              );
+            })}
           </div>
         )}
+      </section>
 
-        {/* Transport + synced transcript */}
-        <Card>
-          <div className="flex items-center gap-3 mb-4">
-            <Button onClick={play} disabled={state === "idle" || state === "preparing"}>
-              {state === "playing" ? <Pause size={16} /> : <Play size={16} />} {state === "playing" ? "Pause" : "Play"}
-            </Button>
-            <Button onClick={() => engineRef.current?.stop()} disabled={state === "idle"}>
-              <Square size={16} /> Stop
-            </Button>
-            <div className="flex-1">
-              <input type="range" min={0} max={Math.max(1, progress.total)} value={progress.elapsed} className="w-full accent-counsel-ember" readOnly />
-            </div>
-            <span className="text-xs text-counsel-muted tabular-nums">
-              {formatDuration(progress.elapsed)} / {formatDuration(progress.total)}
-            </span>
-          </div>
-          <p className="text-xs text-counsel-muted mb-2">Synchronized transcript</p>
-          <div className="reader-prose text-[16px] leading-relaxed max-h-64 overflow-y-auto">
-            {words.length === 0 ? (
-              <span className="text-counsel-muted">Press Generate, then Play to see word-level highlighting.</span>
-            ) : (
-              words.map((w, i) => (
-                <span key={i} className={i === activeWord ? "highlight-word" : ""}>{w} </span>
-              ))
-            )}
-          </div>
-        </Card>
-
-        {/* Listen Vault */}
-        <div>
-          <h2 className="text-sm font-semibold text-counsel-ash mb-2">Listen Vault</h2>
-          {jobs.length === 0 && <p className="text-xs text-counsel-muted">Generated audiobooks appear here and persist offline.</p>}
-          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-            {jobs.map((job) => (
-              <Card key={job.id} className="flex items-center justify-between">
-                <div>
-                  <div className="font-medium">{job.title}</div>
-                  <div className="text-xs text-counsel-muted">{job.voiceId} · {job.speed}x · {formatDuration(job.totalDurationMs)}</div>
-                </div>
-                <Button variant="ghost" onClick={() => download(job)}><Download size={15} /></Button>
-              </Card>
-            ))}
-          </div>
-        </div>
-
-        <p className="text-xs text-counsel-muted max-w-2xl">
-          Narration uses Kokoro (loaded in-browser via WASM/WebGPU) for natural, no-per-character-cost speech.
-          If Kokoro is unavailable, the browser's built-in SpeechSynthesis is used as a fallback. Word-level
-          highlighting is aligned proportionally to each generated segment; exported audiobooks include WAV audio,
-          WebVTT subtitles and a JSON manifest (OpenReader-style).
-        </p>
-      </div>
+      <ConfirmDialog
+        open={Boolean(confirmDelete)}
+        title="Delete audio job?"
+        message="This removes the job manifest and cached generated audio. The source document remains in your library."
+        confirmLabel="Delete job"
+        danger
+        onCancel={() => setConfirmDelete(null)}
+        onConfirm={() => {
+          if (confirmDelete) {
+            audioEngine.stop();
+            void deleteAudioJob(confirmDelete).then(() => notify("Audio job deleted", "success"));
+          }
+          setConfirmDelete(null);
+        }}
+      />
     </div>
   );
 }

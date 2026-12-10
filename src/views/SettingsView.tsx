@@ -1,156 +1,330 @@
-import { useEffect, useState } from "react";
-import { Settings as SettingsIcon, Trash2, Download, Database, Cpu } from "lucide-react";
+import { useEffect, useState, type ChangeEvent } from "react";
+import { Download, FileUp, HardDrive, HeartPulse, RefreshCw, ShieldCheck, Trash2 } from "lucide-react";
+import { Badge, Button, Card, ConfirmDialog, Modal, Segmented, Spinner } from "@/components/ui";
+import { exportBackup, importBackup } from "@/lib/audio/export";
+import {
+  checkSyncHealth,
+  connectSync,
+  disconnectSync,
+  pushDocuments,
+  pushNotes,
+  pushProgress,
+  pullDocuments,
+  type SyncHealth,
+} from "@/lib/db/neonSync";
+import {
+  clearAllData,
+  getDocument,
+  listDocuments,
+  listNotes,
+  putDocument,
+} from "@/lib/db/localStore";
+import { FEATURE_STATUS, statusLabel } from "@/lib/readera/features";
+import { getTTSProvider } from "@/lib/tts/getProvider";
+import { session } from "@/lib/docSession";
+import { audioEngine } from "@/lib/tts/engine";
 import { useApp } from "@/store/appStore";
-import { readAIConfig } from "@/lib/ai/providers";
-import { KOKORO_VOICES } from "@/lib/tts/types";
-import { db } from "@/lib/db/schema";
-import { neonEnabled } from "@/lib/db/neonSync";
-import { Button, Card, Field } from "@/components/ui";
-import type { AIConfig, AIProviderKind } from "@/lib/ai/types";
-import type { ReadingTheme } from "@/types";
+import type { StoredDocument, UserPreferences } from "@/types";
 
 export function SettingsView() {
-  const tts = useApp((s) => s.tts);
-  const setTts = useApp((s) => s.setTts);
-  const readerTheme = useApp((s) => s.readerTheme);
-  const setReaderTheme = useApp((s) => s.setReaderTheme);
-  const aiOverride = useApp((s) => s.aiOverride);
-  const setAiOverride = useApp((s) => s.setAiOverride);
-
-  const env = readAIConfig();
-  const [cfg, setCfg] = useState<AIConfig>(aiOverride ?? env);
-  const [usage, setUsage] = useState<{ usage: number; quota: number } | null>(null);
+  const preferences = useApp((state) => state.preferences);
+  const updatePreferences = useApp((state) => state.updatePreferences);
+  const activeDocument = useApp((state) => state.activeDocument);
+  const notify = useApp((state) => state.notify);
+  const [health, setHealth] = useState<SyncHealth | null>(null);
+  const [healthChecked, setHealthChecked] = useState(false);
+  const [busy, setBusy] = useState(false);
+  const [includeBinaries, setIncludeBinaries] = useState(false);
+  const [storage, setStorage] = useState<{ usage: number; quota: number } | null>(null);
+  const [voices, setVoices] = useState<Array<{ id: string; name: string }>>([]);
+  const [confirmClear, setConfirmClear] = useState(false);
+  const [licensesOpen, setLicensesOpen] = useState(false);
+  const [connectOpen, setConnectOpen] = useState(false);
+  const [syncToken, setSyncToken] = useState("");
+  const [syncOwner, setSyncOwner] = useState("local-user");
 
   useEffect(() => {
-    if (navigator.storage?.estimate) {
-      navigator.storage.estimate().then((e) => setUsage({ usage: e.usage ?? 0, quota: e.quota ?? 0 }));
-    }
-  }, []);
+    void navigator.storage?.estimate?.().then((estimate) => setStorage({ usage: estimate.usage ?? 0, quota: estimate.quota ?? 0 }));
+    void getTTSProvider(preferences.ttsMode).listVoices().then(setVoices);
+  }, [preferences.ttsMode]);
 
-  function saveAI() {
-    setAiOverride(cfg.provider === "none" ? null : cfg);
-    alert("AI configuration saved for this browser. (In production, keep provider secrets on a server.)");
+  async function checkHealth() {
+    setBusy(true);
+    const result = await checkSyncHealth();
+    setHealth(result);
+    setHealthChecked(true);
+    setBusy(false);
+    notify(result ? "Worker API reachable" : "Worker API not configured at /api", result ? "success" : "info");
   }
 
-  async function clearAudioCache() {
-    if (!confirm("Delete all generated audiobook audio? Documents and notes are kept.")) return;
-    const all = await db.binaries.toArray();
-    for (const b of all) {
-      if (b.key.startsWith("audio:") || b.key.startsWith("audiobook:")) await db.binaries.delete(b.key);
+  async function connect() {
+    if (!syncToken.trim()) return;
+    setBusy(true);
+    try {
+      const result = await connectSync(syncToken, syncOwner);
+      if (!result.ok) throw new Error(result.error ?? "Connection failed");
+      setSyncToken("");
+      setConnectOpen(false);
+      const nextHealth = await checkSyncHealth();
+      setHealth(nextHealth);
+      setHealthChecked(true);
+      notify("Sync session connected", "success");
+    } catch (error) {
+      notify(error instanceof Error ? error.message : String(error), "error");
+    } finally {
+      setBusy(false);
     }
-    alert("Audio cache cleared.");
   }
 
-  async function exportLibrary() {
-    const [docs, cards] = await Promise.all([db.documents.toArray(), db.flashcards.toArray()]);
-    const payload = JSON.stringify({ exportedAt: Date.now(), documents: docs, flashcards: cards }, null, 2);
-    const url = URL.createObjectURL(new Blob([payload], { type: "application/json" }));
-    const a = document.createElement("a");
-    a.href = url;
-    a.download = "fire-counsel-library.json";
-    a.click();
-    URL.revokeObjectURL(url);
+  async function disconnect() {
+    setBusy(true);
+    const result = await disconnectSync();
+    setBusy(false);
+    setHealth((current) => current ? { ...current, authenticated: false } : current);
+    notify(result.ok ? "Sync session disconnected" : (result.error ?? "Disconnect failed"), result.ok ? "success" : "error");
+  }
+
+  async function syncMetadata() {
+    setBusy(true);
+    try {
+      const [documents, notes] = await Promise.all([listDocuments(), listNotes()]);
+      const pushed = await pushDocuments(documents);
+      const notesResult = await pushNotes(notes);
+      if (activeDocument) {
+        await pushProgress({
+          documentId: activeDocument.id,
+          page: activeDocument.progress.page,
+          percentage: activeDocument.progress.percentage,
+          location: activeDocument.progress.location,
+        });
+      }
+      if (!pushed.ok || !notesResult.ok) throw new Error(pushed.error ?? notesResult.error ?? "Sync failed");
+      notify(`Metadata sync complete · ${pushed.pushed ?? 0} documents, ${notesResult.pushed ?? 0} notes`, "success");
+    } catch (error) {
+      notify(error instanceof Error ? error.message : String(error), "error");
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function pullMetadata() {
+    setBusy(true);
+    try {
+      const result = await pullDocuments(0);
+      if (!result.ok) throw new Error(result.error ?? "Pull failed");
+      let added = 0;
+      for (const raw of result.documents ?? []) {
+        if (!raw?.id || !raw?.title || !raw?.format) continue;
+        if (await getDocument(raw.id)) continue;
+        const doc: StoredDocument = {
+          ...raw,
+          status: "missing",
+          sourceName: raw.sourceName || raw.title,
+          mimeType: raw.mimeType || "application/octet-stream",
+          progress: raw.progress ?? { percentage: 0, location: {}, updatedAt: Date.now() },
+          createdAt: raw.createdAt || Date.now(),
+          updatedAt: raw.updatedAt || Date.now(),
+          size: raw.size || 0,
+          hash: raw.hash || "",
+          metadata: raw.metadata ?? {},
+        };
+        await putDocument(doc);
+        added += 1;
+      }
+      notify(`Pulled ${result.pulled ?? 0} metadata records · ${added} added as placeholders`, "success");
+    } catch (error) {
+      notify(error instanceof Error ? error.message : String(error), "error");
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function onBackupFile(event: ChangeEvent<HTMLInputElement>) {
+    const file = event.target.files?.[0];
+    if (!file) return;
+    setBusy(true);
+    try {
+      const result = await importBackup(file);
+      notify(`Backup restored · ${result.imported} records · ${result.warnings.length} duplicates kept`, "success");
+    } catch (error) {
+      notify(error instanceof Error ? error.message : String(error), "error");
+    } finally {
+      setBusy(false);
+      event.target.value = "";
+    }
+  }
+
+  async function clearData() {
+    audioEngine.stop();
+    session.close();
+    await clearAllData();
+    setConfirmClear(false);
+    notify("Local data cleared. Reloading…", "success");
+    setTimeout(() => window.location.reload(), 700);
   }
 
   return (
-    <div className="flex flex-col h-full">
-      <header className="px-6 py-4 border-b border-counsel-line">
-        <h1 className="text-lg font-semibold flex items-center gap-2"><SettingsIcon size={18} /> Settings</h1>
-        <p className="text-xs text-counsel-muted">All settings are stored locally in this browser.</p>
+    <div className="mx-auto max-w-6xl space-y-5 p-4 md:p-6">
+      <header>
+        <p className="text-xs font-semibold uppercase tracking-[0.2em] text-counsel-glow">Settings & transparency</p>
+        <h1 className="mt-1 text-2xl font-semibold md:text-3xl">Make it yours</h1>
+        <p className="mt-1 text-sm" style={{ color: "var(--muted)" }}>No account, API key or database URL is stored in browser settings.</p>
       </header>
 
-      <div className="flex-1 overflow-y-auto p-6 grid grid-cols-1 lg:grid-cols-2 gap-6 max-w-5xl">
-        <Card>
-          <h2 className="font-semibold mb-3 flex items-center gap-2"><Cpu size={16} /> Appearance</h2>
-          <Field label="Reader theme">
-            <select className="input" value={readerTheme} onChange={(e) => setReaderTheme(e.target.value as ReadingTheme)}>
-              <option value="dark">Dark (AI)</option>
-              <option value="light">Light</option>
-              <option value="sepia">Sepia</option>
-              <option value="contrast">High contrast</option>
-            </select>
-          </Field>
+      <section className="grid gap-4 lg:grid-cols-2">
+        <Card className="space-y-4">
+          <h2 className="font-semibold">Appearance & reading</h2>
+          <div className="space-y-2">
+            <span className="label">Theme</span>
+            <Segmented
+              label="Theme"
+              value={preferences.theme}
+              onChange={(value) => void updatePreferences({ theme: value, readerTheme: value })}
+              options={[
+                { value: "dark", label: "Dark" },
+                { value: "light", label: "Light" },
+                { value: "sepia", label: "Sepia" },
+                { value: "contrast", label: "Contrast" },
+              ]}
+            />
+          </div>
+          <RangeSetting label="Reader font size" min={14} max={28} step={1} value={preferences.fontSize} suffix="px" onChange={(fontSize) => void updatePreferences({ fontSize })} />
+          <RangeSetting label="Line height" min={1.3} max={2.2} step={0.1} value={preferences.lineHeight} suffix="×" onChange={(lineHeight) => void updatePreferences({ lineHeight })} />
+          <label className="block space-y-1"><span className="label">Reader font</span><select className="input" value={preferences.fontFamily} onChange={(event) => void updatePreferences({ fontFamily: event.target.value as UserPreferences["fontFamily"] })}><option value="serif">Serif</option><option value="sans">Sans</option><option value="dyslexic">Accessible sans</option></select></label>
+          <label className="block space-y-1"><span className="label">Page margins</span><select className="input" value={preferences.margins} onChange={(event) => void updatePreferences({ margins: event.target.value as UserPreferences["margins"] })}><option value="narrow">Narrow</option><option value="normal">Normal</option><option value="wide">Wide</option></select></label>
+          <label className="flex items-center gap-2 text-sm"><input type="checkbox" checked={preferences.reduceMotion} onChange={(event) => void updatePreferences({ reduceMotion: event.target.checked })} /> Reduce motion</label>
         </Card>
 
-        <Card>
-          <h2 className="font-semibold mb-3 flex items-center gap-2">Narration engine</h2>
-          <Field label="Provider">
-            <select className="input" value={tts.provider} onChange={(e) => setTts({ provider: e.target.value as "kokoro" | "speech-synthesis" })}>
-              <option value="kokoro">Kokoro (local WASM/WebGPU)</option>
-              <option value="speech-synthesis">Device SpeechSynthesis (fallback)</option>
-            </select>
-          </Field>
-          <div className="mt-3">
-            <Field label="Voice">
-              <select className="input" value={tts.voiceId} onChange={(e) => setTts({ voiceId: e.target.value })}>
-                {KOKORO_VOICES.map((v) => (
-                  <option key={v.id} value={v.id}>{v.label}</option>
-                ))}
-              </select>
-            </Field>
+        <Card className="space-y-4">
+          <h2 className="font-semibold">AI & narration</h2>
+          <label className="block space-y-1"><span className="label">AI provider</span><select className="input" value={preferences.aiMode} onChange={(event) => void updatePreferences({ aiMode: event.target.value as UserPreferences["aiMode"] })}><option value="server">Server proxy (GLM / OpenAI-compatible)</option><option value="ollama">Ollama on this device</option><option value="local">Local extractive tools only</option></select></label>
+          <label className="flex items-center gap-2 text-sm"><input type="checkbox" checked={preferences.strictDocumentOnly} onChange={(event) => void updatePreferences({ strictDocumentOnly: event.target.checked })} /> Strict document-only mode</label>
+          <p className="text-xs" style={{ color: "var(--muted)" }}>Provider keys live in Worker environment secrets. Without a provider, grounded local tools work offline.</p>
+          <label className="block space-y-1"><span className="label">Narration provider</span><select className="input" value={preferences.ttsMode} onChange={(event) => void updatePreferences({ ttsMode: event.target.value as UserPreferences["ttsMode"] })}><option value="browser">Browser speech · offline</option><option value="server">Self-hosted TTS · Kokoro-ready</option></select></label>
+          <label className="block space-y-1"><span className="label">Voice</span><select className="input" value={preferences.ttsVoice} onChange={(event) => void updatePreferences({ ttsVoice: event.target.value })}><option value="">System default</option>{voices.map((voice) => <option key={voice.id} value={voice.id}>{voice.name}</option>)}</select></label>
+          <RangeSetting label="Narration speed" min={0.5} max={2} step={0.05} value={preferences.ttsSpeed} suffix="×" onChange={(ttsSpeed) => void updatePreferences({ ttsSpeed })} />
+          <RangeSetting label="Default RSVP speed" min={100} max={1000} step={25} value={preferences.defaultWpm} suffix=" WPM" onChange={(defaultWpm) => void updatePreferences({ defaultWpm })} />
+          <RangeSetting label="Daily reading goal" min={5} max={180} step={5} value={preferences.dailyGoalMinutes} suffix=" min" onChange={(dailyGoalMinutes) => void updatePreferences({ dailyGoalMinutes })} />
+        </Card>
+      </section>
+
+      <section className="grid gap-4 lg:grid-cols-2">
+        <Card className="space-y-3">
+          <div className="flex items-center gap-2"><HeartPulse size={18} className="text-counsel-glow" /><h2 className="font-semibold">Optional metadata sync</h2></div>
+          <p className="text-xs" style={{ color: "var(--muted)" }}>Neon receives owner-scoped metadata, progress and note text only if you configure the Worker. PDFs, audio and chat remain local.</p>
+          <div className="flex flex-wrap gap-2">
+            <Button onClick={() => void checkHealth()} disabled={busy}><RefreshCw size={14} /> Check API</Button>
+            <Button variant="primary" onClick={() => setConnectOpen(true)} disabled={busy}>Connect sync session</Button>
+            <Button onClick={() => void syncMetadata()} disabled={busy}>Push metadata</Button>
+            <Button onClick={() => void pullMetadata()} disabled={busy}>Pull metadata</Button>
+            <Button variant="ghost" onClick={() => void disconnect()} disabled={busy}>Disconnect</Button>
           </div>
-          <div className="mt-3">
-            <Field label={`Speed: ${tts.speed}x`}>
-              <input type="range" min={0.5} max={2} step={0.25} value={tts.speed} className="w-full accent-counsel-ember" onChange={(e) => setTts({ speed: Number(e.target.value) })} />
-            </Field>
-          </div>
-          <p className="text-xs text-counsel-muted mt-2">
-            Kokoro is downloaded in-browser from a CDN on first use; no per-character cost and no server required.
-          </p>
+          <p className="text-xs" style={{ color: "var(--muted)" }}>Enter the server sync token at runtime. It is exchanged for an HttpOnly, signed session cookie and is never stored in the app bundle, localStorage or chat.</p>
+          {busy && <Spinner label="Contacting Worker…" />}
+          {healthChecked && (
+            <div className="rounded-lg p-3 text-xs" style={{ background: "var(--surface-2)" }}>
+              {health ? (
+                <div className="grid grid-cols-2 gap-2">
+                  <span>Worker</span><Badge tone="good">online</Badge>
+                  <span>Sync session</span><Badge tone={health.authenticated ? "good" : "warn"}>{health.authenticated ? "connected" : "not connected"}</Badge>
+                  <span>Neon database</span><Badge tone={health.database ? "good" : "warn"}>{health.database ? "configured" : "not configured"}</Badge>
+                  <span>Server AI</span><Badge tone={health.ai ? "good" : "warn"}>{health.ai ? health.aiProvider : "not configured"}</Badge>
+                  <span>Self-hosted TTS</span><Badge tone={health.tts ? "good" : "warn"}>{health.tts ? "configured" : "not configured"}</Badge>
+                </div>
+              ) : <span>Worker API unavailable. Run <code>npm run worker:dev</code> or deploy with <code>npm run worker:deploy</code>.</span>}
+            </div>
+          )}
+          <label className="flex items-center gap-2 text-sm"><input type="checkbox" checked={preferences.autoSync} onChange={(event) => void updatePreferences({ autoSync: event.target.checked })} /> Remember sync preference</label>
+          <p className="text-xs" style={{ color: "var(--muted)" }}>This checkbox stores a preference; it does not silently upload data.</p>
         </Card>
 
-        <Card className="lg:col-span-2">
-          <h2 className="font-semibold mb-3 flex items-center gap-2">AI provider</h2>
-          <p className="text-xs text-counsel-muted mb-3">
-            Detected from build env: <span className="chip">{env.provider}</span>. Override below for this browser only.
+        <Card className="space-y-3">
+          <div className="flex items-center gap-2"><HardDrive size={18} className="text-counsel-glow" /><h2 className="font-semibold">Local data & backup</h2></div>
+          <p className="text-xs" style={{ color: "var(--muted)" }}>
+            {storage ? `${(storage.usage / 1024 / 1024).toFixed(1)} MB used of ${(storage.quota / 1024 / 1024 / 1024).toFixed(1)} GB available` : "Storage estimate unavailable in this browser"}
           </p>
-          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-            <Field label="Provider">
-              <select className="input" value={cfg.provider} onChange={(e) => setCfg({ ...cfg, provider: e.target.value as AIProviderKind })}>
-                <option value="none">Disabled</option>
-                <option value="openai-compatible">OpenAI-compatible</option>
-                <option value="ollama">Ollama (local)</option>
-                <option value="glm">GLM (Zhipu)</option>
-              </select>
-            </Field>
-            <Field label="Model">
-              <input className="input" value={cfg.model ?? ""} onChange={(e) => setCfg({ ...cfg, model: e.target.value })} placeholder="gpt-4o-mini / llama3" />
-            </Field>
-            <Field label="Base URL">
-              <input className="input" value={cfg.baseUrl ?? ""} onChange={(e) => setCfg({ ...cfg, baseUrl: e.target.value })} placeholder="https://…/v1" />
-            </Field>
-            <Field label="API key (stored locally only)">
-              <input type="password" className="input" value={cfg.apiKey ?? ""} onChange={(e) => setCfg({ ...cfg, apiKey: e.target.value })} placeholder="sk-…" />
-            </Field>
+          <label className="flex items-center gap-2 text-sm"><input type="checkbox" checked={includeBinaries} onChange={(event) => setIncludeBinaries(event.target.checked)} /> Include original files and cached audio</label>
+          <div className="flex flex-wrap gap-2">
+            <Button onClick={() => void exportBackup({ includeBinaries }).then((name) => notify(`${name} exported`, "success"))}><Download size={14} /> Export backup</Button>
+            <label className="btn cursor-pointer"><FileUp size={14} /> Import backup<input type="file" accept=".zip,application/zip" className="sr-only" onChange={(event) => void onBackupFile(event)} /></label>
+            <Button variant="danger" onClick={() => setConfirmClear(true)}><Trash2 size={14} /> Clear local data</Button>
           </div>
-          <Button variant="primary" className="mt-3" onClick={saveAI}>Save AI config</Button>
+          <p className="text-xs" style={{ color: "var(--muted)" }}>Import keeps existing records by ID and reports skipped duplicates. Binary sources are restored only from backups that include them.</p>
         </Card>
+      </section>
 
-        <Card>
-          <h2 className="font-semibold mb-3 flex items-center gap-2"><Database size={16} /> Local storage</h2>
-          <p className="text-sm text-counsel-ash">
-            {usage
-              ? `Using ${(usage.usage / 1024 / 1024).toFixed(1)} MB of ${(usage.quota / 1024 / 1024 / 1024).toFixed(1)} GB available.`
-              : "Estimating…"}
-          </p>
-          <p className="text-xs text-counsel-muted mt-1">PDFs, chat history, notes and generated audio live in IndexedDB on this device.</p>
-          <div className="flex flex-wrap gap-2 mt-3">
-            <Button variant="ghost" onClick={exportLibrary}><Download size={15} /> Export library</Button>
-            <Button variant="ghost" onClick={clearAudioCache}><Trash2 size={15} /> Clear audio cache</Button>
-          </div>
-        </Card>
+      <Card className="space-y-3">
+        <div className="flex flex-wrap items-center justify-between gap-2"><h2 className="font-semibold">Feature status</h2><Button onClick={() => setLicensesOpen(true)}><ShieldCheck size={14} /> License & dependency notes</Button></div>
+        <div className="overflow-x-auto">
+          <table className="table-like">
+            <thead><tr><th>Feature</th><th>Status</th><th>Notes</th></tr></thead>
+            <tbody>
+              {FEATURE_STATUS.map((feature) => (
+                <tr key={feature.name}>
+                  <td>{feature.name}</td>
+                  <td><Badge tone={feature.status === "working" ? "good" : feature.status === "later" ? "default" : "ember"}>{statusLabel(feature.status)}</Badge></td>
+                  <td style={{ color: "var(--muted)" }}>{feature.detail}</td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+      </Card>
 
-        <Card>
-          <h2 className="font-semibold mb-3">Cloud sync (Neon)</h2>
-          <p className="text-sm text-counsel-ash">
-            Status: {neonEnabled ? <span className="chip border-counsel-good/40 text-counsel-good">configured</span> : <span className="chip">not configured</span>}
-          </p>
-          <p className="text-xs text-counsel-muted mt-1">
-            Neon mirrors lightweight document metadata only. PDF binaries and chat history remain local. Set
-            VITE_NEON_DATABASE_URL to enable; in production proxy it through a server that holds the secret.
-          </p>
-        </Card>
-      </div>
+      <Card className="space-y-2">
+        <h2 className="font-semibold">Keyboard shortcuts</h2>
+        <div className="grid gap-2 text-sm sm:grid-cols-2" style={{ color: "var(--muted)" }}>
+          <span>Reader: ← / → pages · + / − zoom · Esc close</span>
+          <span>Speed reader: Space play/pause · ← / → step</span>
+          <span>AI chat: Enter send · Shift+Enter newline</span>
+          <span>Dialogs: Tab trap · Escape close</span>
+        </div>
+        <p className="text-xs" style={{ color: "var(--muted)" }}>Architecture, data-flow, migration, API compatibility, risk and dependency notes are in <code>docs/</code>.</p>
+      </Card>
+
+      <Modal
+        open={connectOpen}
+        title="Connect metadata sync"
+        description="The token is sent once to the Worker and exchanged for a signed HttpOnly cookie."
+        onClose={() => { setConnectOpen(false); setSyncToken(""); }}
+        width="sm"
+        footer={<><Button onClick={() => { setConnectOpen(false); setSyncToken(""); }}>Cancel</Button><Button variant="primary" onClick={() => void connect()} disabled={!syncToken.trim() || busy}>Connect</Button></>}
+      >
+        <div className="space-y-3">
+          <label className="block space-y-1"><span className="label">Owner ID</span><input className="input" value={syncOwner} onChange={(event) => setSyncOwner(event.target.value)} autoComplete="username" /></label>
+          <label className="block space-y-1"><span className="label">Server sync token</span><input className="input" type="password" value={syncToken} onChange={(event) => setSyncToken(event.target.value)} autoComplete="current-password" /></label>
+          <p className="text-xs" style={{ color: "var(--muted)" }}>Use the same <code>SYNC_TOKEN</code> configured with <code>wrangler secret put</code>. The value is not saved by the app.</p>
+        </div>
+      </Modal>
+
+      <ConfirmDialog
+        open={confirmClear}
+        title="Clear all local data?"
+        message="This deletes documents, source files, annotations, notes, conversations, audio jobs and preferences from this browser. Export a backup first if needed."
+        confirmLabel="Clear everything"
+        danger
+        onCancel={() => setConfirmClear(false)}
+        onConfirm={() => void clearData()}
+      />
+
+      <Modal open={licensesOpen} title="Third-party and model notes" onClose={() => setLicensesOpen(false)} width="lg">
+        <div className="space-y-3 text-sm" style={{ color: "var(--muted)" }}>
+          <p><strong style={{ color: "var(--text)" }}>App code:</strong> original TypeScript implementation for this repository. ReadEra was used only as a product/UX reference; no source, assets, logos or exact screens were copied.</p>
+          <p><strong style={{ color: "var(--text)" }}>Awaaz / OpenReader / ts-fsrs:</strong> MIT-licensed projects studied for chunking, playback-plan and scheduling concepts; logic here is independently implemented. ts-fsrs 4.5.2 is bundled as a dependency.</p>
+          <p><strong style={{ color: "var(--text)" }}>PDF.js:</strong> Apache-2.0, used for rendering and its selectable text layer. EPUB/DOCX parsing uses JSZip (MIT/GPLv3 dual license) and DOMPurify (Apache-2.0/MPL-2.0 dual license).</p>
+          <p><strong style={{ color: "var(--text)" }}>Models:</strong> no large model is downloaded automatically. Kokoro-ready TTS requires a self-hosted endpoint; verify the chosen model&apos;s licence before enabling. GLM/OpenAI-compatible providers require server-side keys; Ollama models are user-installed.</p>
+          <p>See <code>THIRD_PARTY_NOTICES.md</code> and <code>docs/DEPENDENCY_AUDIT.md</code> for complete notes.</p>
+        </div>
+      </Modal>
     </div>
+  );
+}
+
+function RangeSetting({ label, min, max, step, value, suffix, onChange }: { label: string; min: number; max: number; step: number; value: number; suffix: string; onChange: (value: number) => void }) {
+  return (
+    <label className="block space-y-1">
+      <span className="label flex justify-between"><span>{label}</span><span>{value}{suffix}</span></span>
+      <input type="range" min={min} max={max} step={step} value={value} onChange={(event) => onChange(Number(event.target.value))} className="w-full accent-[var(--accent)]" />
+    </label>
   );
 }

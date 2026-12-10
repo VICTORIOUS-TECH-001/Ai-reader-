@@ -1,119 +1,88 @@
-# Fire Counsel Reader
+# Fire Counsel AI Reader
 
-A **local-first AI document reader** built in TypeScript. It combines a
-professional, offline-capable reading experience with four engineering building
-blocks, integrated with original code (not copied) guided by the logic of
-well-known open-source projects:
+A local-first, professional reading environment for PDF, EPUB, TXT, Markdown and DOCX. Read with a real PDF text layer, listen with resumable narration jobs, speed-read with RSVP, annotate, build source-grounded study material, review with FSRS, and optionally connect a server-side AI/TTS Worker.
 
-| Capability | Inspired by | What we implemented |
-| --- | --- | --- |
-| Offline document reading, library, bookmarks, highlights, notes, progress | **ReadEra** | `src/lib/readera/features.ts` — ReadEra-style library querying, filters, sorting, duplicate detection, monotonic progress |
-| Browser-based natural narration (Kokoro) | **Awaaz** | `src/lib/tts/*` — sentence chunking, sequential generation, caching, playback, fallback |
-| Synchronized narration + audiobook export | **OpenReader** | `src/lib/audio/*` — segment-level word sync, WAV + WebVTT + JSON manifest, ZIP packaging |
-| Intelligent spaced repetition | **ts-fsrs** | `src/lib/srs/fsrs.ts` — FSRS scheduling, Again/Hard/Good/Easy |
+**Exact product name:** Fire Counsel AI Reader  
+**Brand:** supplied Fire Counsel logo, dark AI background, and orange accents (`#FB5A17`, `#FF9E2F`, `#FFD262`).  
+**Design principle:** a professional reader first, a learning platform second, and an AI assistant third.
 
-Branding: **Fire Counsel** — molten orange accent (`#ff6a1a`) on a deep "AI-space"
-dark background. The provided logo PNG could not be inspected in this
-environment, so an original SVG mark using the brand colours lives at
-`public/fire-counsel-logo.svg`. Drop your real logo there to replace it.
+> No API keys, Neon URLs, PDFs, chat histories, notes or audio binaries are shipped in the browser bundle. Documents and chat history stay in IndexedDB on this device. Neon, if enabled, stores owner-scoped metadata only.
 
----
-
-## Architecture
-
-- **Frontend:** Vite + React + TypeScript + Tailwind CSS.
-- **Local storage (source of truth):** PDFs, chat history, annotations and
-  generated audio live in the browser via **IndexedDB (Dexie)**. Settings and
-  small metadata use `localStorage`/`kv`.
-- **Cloud (optional):** **Neon (Postgres)** mirrors lightweight document
-  *metadata* only when `VITE_NEON_DATABASE_URL` is configured. No PDFs or chat
-  leave the device unless you enable cloud sync.
-- **AI (optional):** a provider-neutral adapter (`src/lib/ai/*`) targeting
-  OpenAI-compatible endpoints, **Ollama** (local) or **GLM** (Zhipu). No AI key
-  is required to read, listen, or study.
-- **TTS:** **Kokoro-82M** is loaded in-browser from a CDN via WASM/WebGPU
-  (`kokoro-js` is imported at runtime, so the native `onnxruntime-node` binary is
-  never pulled into the build). A device `SpeechSynthesis` fallback is included.
-
-```
-src/
-  lib/
-    text/        tokenizer + narration chunker + hashing
-    pdf/         pdf.js wrapper (render, extract, search, outline)
-    tts/         provider interface, Kokoro, SpeechSynthesis, engine
-    audio/       WAV encoder, ZIP writer, sync timings, audiobook export
-    srs/         FSRS wrapper (ts-fsrs)
-    ai/          provider adapter + grounded retrieval/QA + study generation
-    db/          Dexie schema, repositories, optional Neon sync
-    readera/     ReadEra-style feature logic
-    dict.ts      free Dictionary API lookup
-    docSession.ts in-memory session for the open document
-    importDoc.ts  file import + validation + duplicate detection
-  store/         Zustand app store (theme, view, TTS, AI config)
-  views/         Library, Reader, Listen, Study, AI, Settings
-  components/    UI primitives + logo
-```
-
-## Getting started
+## Quick start
 
 ```bash
-npm install
-npm run dev        # http://localhost:5173
-npm run build      # type-check + production build to dist/
-npm test           # vitest unit tests for core logic
+npm ci
+npm run dev
 ```
 
-### Environment (`.env.example`)
+Open the Vite preview. The app works offline with no account, Worker, Neon database or AI key. Browser SpeechSynthesis is the default narration provider.
 
-All variables are **optional**. The app is fully functional with none of them.
+```bash
+npm run typecheck
+npm run lint
+npm test
+npm run build
+npm run preview
+```
 
-| Variable | Purpose |
+For optional metadata sync and server AI/TTS, see [docs/SETUP_DEPLOYMENT.md](docs/SETUP_DEPLOYMENT.md).
+
+## What works
+
+| Area | Status | Notes |
+| --- | --- | --- |
+| Library | Working | Import/search/sort, duplicate Replace / Keep both / Skip, soft delete with undo, trash, export text/notes. |
+| Readers | Working | PDF.js canvas + selectable `TextLayer`; EPUB spine chapters, DOCX paragraphs, TXT/MD text; search, TOC, bookmarks, highlights, notes, themes, responsive layout. |
+| Listen Vault | Working | Browser read-aloud works offline; chunk jobs persist text hashes, retry counts, cached audio, cursor and manifest. WAV export only when a capture-capable server TTS provider produced PCM. |
+| Fast Reader | Working | ORP highlighting, WPM control, punctuation pauses, seek, keyboard controls, local session history. |
+| Grounded AI | Working | Strict document-only mode, stable `[sN]` citation mapping, deterministic local extractive fallback; GLM/OpenAI-compatible/Ollama adapters behind server settings. |
+| Study | Working | Smart Notes, flashcards, quizzes, quiz attempts, vocabulary, and offline ts-fsrs reviews. |
+| Research Desk | Working | Local source cards, Crossref/OpenAlex lookup, DOI/BibTeX/URL import, bibliography export. |
+| Settings/backup | Working | Preferences, storage estimate, full JSON/ZIP backup/restore, optional metadata sync, feature status, license notes. |
+| PWA/security | Working | Manifest, service worker, CSP meta + `public/_headers`, typed Worker API, signed HttpOnly sync cookie. |
+| OCR / mind maps / M4B / handwriting | Later | Honestly labelled in [docs/FEATURE_INVENTORY.md](docs/FEATURE_INVENTORY.md); no fake controls. |
+
+Full status table: [docs/FEATURE_INVENTORY.md](docs/FEATURE_INVENTORY.md).  
+Known limitations: [docs/KNOWN_LIMITATIONS.md](docs/KNOWN_LIMITATIONS.md).
+
+## Architecture in one page
+
+- `src/App.tsx` — responsive desktop/tablet/mobile shell, persistent mini-player, toasts, navigation.
+- `src/views/` — eleven functional views; no static placeholder buttons.
+- `src/lib/db/` — Dexie v1→v3 migrations, owner scope, binary assets as structured-cloneable `ArrayBuffer`.
+- `src/lib/importDoc.ts` — typed import with ZIP path validation, size budgets, DOMPurify sanitization, SHA-256 deduplication.
+- `src/lib/pdf/` — typed PDF.js loader/renderer, text layer, search helper.
+- `src/lib/ai/` — provider-neutral adapters, local extractive study tools, citation-safe manager.
+- `src/lib/tts/` — browser SpeechSynthesis and Kokoro-ready server provider, resumable job engine.
+- `worker/index.ts` — Cloudflare Worker: health, signed session, grounded AI proxy, TTS proxy, Neon metadata sync.
+- `db/migrations/0001_init.sql` — owner-scoped Neon metadata schema.
+
+More: [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md), [docs/DATA_FLOW.md](docs/DATA_FLOW.md), [docs/API_COMPATIBILITY.md](docs/API_COMPATIBILITY.md), [docs/MIGRATION_PLAN.md](docs/MIGRATION_PLAN.md), [docs/CHANGED_FILES.md](docs/CHANGED_FILES.md), [docs/REVIEW_IMPLEMENTATION.md](docs/REVIEW_IMPLEMENTATION.md).
+
+## Privacy and data ownership
+
+| Data | Location |
 | --- | --- |
-| `VITE_NEON_DATABASE_URL` | Enable Neon metadata sync (server proxy recommended in prod) |
-| `VITE_AI_PROVIDER` | `none` (default) \| `ollama` \| `glm` \| `openai-compatible` |
-| `VITE_AI_BASE_URL` / `VITE_AI_API_KEY` / `VITE_AI_MODEL` | AI endpoint |
-| `VITE_OLLAMA_BASE_URL` | local Ollama base URL |
-| `VITE_GLM_BASE_URL` / `VITE_GLM_API_KEY` | GLM endpoint |
-| `VITE_KOKORO_MODEL` / `VITE_KOKORO_REMOTE_URL` | Kokoro model / CDN override |
+| Original PDF/EPUB/DOCX/TXT/MD bytes | IndexedDB `binaryAssets` (as `ArrayBuffer`), never `window.localStorage`. |
+| Extracted text, progress, annotations, bookmarks, notes, chat, vocabulary, flashcards, quizzes, audio jobs | IndexedDB. |
+| Generated PCM/WAV chunks | IndexedDB; never uploaded. |
+| Optional sync | Owner-scoped document metadata, reading progress and note text only, through the Worker. |
+| Never in browser bundle | `DATABASE_URL`, `SYNC_TOKEN`, `GLM_API_KEY`, `OPENAI_COMPATIBLE_API_KEY`, `TTS_API_KEY`, provider secrets. |
 
-API keys are read at **build time** and never sent from untrusted client code; in
-production proxy them through a server that holds the secret.
+The runtime sync token is entered once in Settings, exchanged for a signed HttpOnly cookie, and is not saved by the app.
 
-## Supported formats
+## Environment
 
-- **PDF** (full: render, page nav, zoom, TOC/outline, search, text extraction,
-  progress) — primary.
-- **TXT / Markdown** (full: reading, TTS, AI, search).
-- EPUB / DOCX: scaffolding imported but extraction is intentionally left as a
-  documented next step to avoid shipping an unvetted parser.
+Copy `.env.example` and `worker/.dev.vars.example`. Only non-secret `VITE_*` values belong in client env. Server values belong in Worker secrets / `.dev.vars`. Never commit real credentials.
 
-## Acceptance highlights
+## Verification
 
-- Reader opens a normal PDF without waiting for every page; pages render lazily.
-- Read-aloud uses local Kokoro (no per-character cost) with a device fallback.
-- Word-level highlighting is synchronized to generated audio; exports include
-  WAV, subtitles (WebVTT) and a JSON manifest (OpenReader-style).
-- Spaced repetition uses the real FSRS algorithm; due cards surface for review.
-- AI answers cite the source document with `[p.N]` markers and jumpable
-  citations (when an AI provider is configured).
-- Everything works offline; user PDFs and chat history stay local.
+Actual local results are recorded in [docs/VERIFICATION.md](docs/VERIFICATION.md). No screenshots, production deployment, uptime or performance claims are fabricated. `npm audit --omit=dev` currently reports zero production vulnerabilities after the DOMPurify upgrade; see [docs/DEPENDENCY_AUDIT.md](docs/DEPENDENCY_AUDIT.md).
 
-## Tested
+## Third-party and reference projects
 
-Unit tests cover: sentence segmentation, line-wrap repair, narration chunking
-(contiguity + budget), WAV header correctness, FSRS due/scheduling behaviour,
-and content-hash determinism. UI behaviour was verified by type-check and
-production build; interactive browser flows should be manually QA'd per the
-master prompt's checklist.
+See [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md). ReadEra was used only as a product/UX reference; no source, private implementation, logos, brand identity, proprietary assets or exact screens were copied. Awaaz, OpenReader and ts-fsrs were studied for concepts and their MIT notices are preserved; implementations here are original TypeScript. The separate `aipdfreader` Next.js 16 app was inspected for feature/API compatibility and was not duplicated into this Vite codebase.
 
-## Known limitations / honest notes
+## License
 
-- True phoneme-level audio alignment is approximated by proportional word timing
-  (browser Kokoro does not reliably expose per-word durations).
-- EPUB/DOCX ingestion is scaffolded, not enabled.
-- The device `SpeechSynthesis` path is a zero-install fallback and not a natural
-  audiobook voice; its sync timing is approximate.
-- Audiobook generation for very long books is sequential and runs on the user's
-  device (CPU/GPU/memory/battery bound) — there is no unlimited hosted service.
-
-See `THIRD_PARTY_NOTICES.md` for dependency and model licences.
+Application code in this repository is original unless otherwise noted. Third-party packages retain their own licenses.

@@ -1,197 +1,392 @@
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { useLiveQuery } from "dexie-react-hooks";
-import { BrainCircuit, Plus, Sparkles, Check, RotateCcw } from "lucide-react";
-import { db } from "@/lib/db/schema";
-import { listFlashcards, putFlashcard } from "@/lib/db/localStore";
-import {
-  createCard,
-  reviewCard,
-  isDue,
-  daysUntilDue,
-  serializeCard,
-  deserializeCard,
-  type ReviewGrade,
-} from "@/lib/srs/fsrs";
-import { AIAssistant } from "@/lib/ai/manager";
+import { Check, ListChecks, Plus, Sparkles } from "lucide-react";
+import { Badge, Button, Card, ConfirmDialog, EmptyState, Modal, Segmented, Spinner } from "@/components/ui";
+import { AIAssistant, type DocChunk } from "@/lib/ai/manager";
+import { configFromPreferences } from "@/lib/ai/config";
 import { session } from "@/lib/docSession";
+import {
+  deleteNote,
+  listFlashcards,
+  listNotes,
+  listQuizzes,
+  listVocabulary,
+  putFlashcard,
+  putNote,
+  putQuiz,
+  putQuizAttempt,
+  putVocabulary,
+} from "@/lib/db/localStore";
+import { cardState, dueCards, newCard, reviewFlashcard, reviewVocabulary, type ReviewGrade } from "@/lib/srs/fsrs";
 import { useApp } from "@/store/appStore";
-import { Button, Card, Field, EmptyState } from "@/components/ui";
-import type { Flashcard } from "@/types";
+import type { Quiz, QuizAttempt, StudyNote } from "@/types";
 
-const GRADES: { grade: ReviewGrade; label: string; cls: string }[] = [
-  { grade: "again", label: "Again", cls: "bg-counsel-bad/20 text-counsel-bad border-counsel-bad/40" },
-  { grade: "hard", label: "Hard", cls: "bg-counsel-warn/20 text-counsel-warn border-counsel-warn/40" },
-  { grade: "good", label: "Good", cls: "bg-counsel-good/20 text-counsel-good border-counsel-good/40" },
-  { grade: "easy", label: "Easy", cls: "bg-counsel-ember/20 text-counsel-glow border-counsel-ember/40" },
-];
+type Tab = "notes" | "cards" | "quiz" | "reviews";
 
 export function StudyView() {
-  const activeDocId = useApp((s) => s.activeDocId);
-  const cards = useLiveQuery(() => listFlashcards(), [], [] as Flashcard[]);
-  const [queue, setQueue] = useState<Flashcard[]>([]);
-  const [idx, setIdx] = useState(0);
+  const doc = useApp((state) => state.activeDocument);
+  const preferences = useApp((state) => state.preferences);
+  const notify = useApp((state) => state.notify);
+  const setView = useApp((state) => state.setView);
+  const [tab, setTab] = useState<Tab>("reviews");
+  const [chunks, setChunks] = useState<DocChunk[]>([]);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const notes = useLiveQuery(() => listNotes(doc?.id), [doc?.id], []);
+  const cards = useLiveQuery(() => listFlashcards(doc?.id), [doc?.id], []);
+  const quizzes = useLiveQuery(() => listQuizzes(doc?.id), [doc?.id], []);
+  const vocabulary = useLiveQuery(() => listVocabulary(), [], []);
+  const assistant = useMemo(() => new AIAssistant(configFromPreferences(preferences)), [preferences]);
+
+  const [noteDraft, setNoteDraft] = useState<StudyNote | null>(null);
+  const [cardDraft, setCardDraft] = useState<{ front: string; back: string } | null>(null);
+  const [activeQuiz, setActiveQuiz] = useState<Quiz | null>(null);
+  const [answers, setAnswers] = useState<Record<string, string>>({});
+  const [attempt, setAttempt] = useState<QuizAttempt | null>(null);
+  const [deleteNoteId, setDeleteNoteId] = useState<string | null>(null);
   const [revealed, setRevealed] = useState(false);
-  const [front, setFront] = useState("");
-  const [back, setBack] = useState("");
-  const [generating, setGenerating] = useState(false);
+  const [reviewIndex, setReviewIndex] = useState(0);
 
-  const due = useMemo(
-    () => cards.filter((c) => !c.fsrsCard || isDue(deserializeCard(c.fsrsCard))),
-    [cards],
+  useEffect(() => {
+    let cancelled = false;
+    void (doc ? session.open(doc).then(() => session.ensureChunks()) : session.ensureChunks())
+      .then((result) => { if (!cancelled) setChunks(result); })
+      .catch((cause: Error) => { if (!cancelled) setError(cause.message); });
+    return () => { cancelled = true; };
+  }, [doc?.id]);
+
+  const dueFlashcards = useMemo(() => dueCards(cards ?? []), [cards]);
+  const dueVocabulary = useMemo(() => dueCards(vocabulary ?? []), [vocabulary]);
+  const reviewItems = useMemo(
+    () => [
+      ...dueFlashcards.map((item) => ({ kind: "card" as const, item })),
+      ...dueVocabulary.map((item) => ({ kind: "vocab" as const, item })),
+    ],
+    [dueFlashcards, dueVocabulary],
   );
+  const activeReview = reviewItems[Math.min(reviewIndex, Math.max(0, reviewItems.length - 1))];
 
-  function startReview() {
-    setQueue(due);
-    setIdx(0);
-    setRevealed(false);
-  }
-
-  async function grade(g: ReviewGrade) {
-    const card = queue[idx];
-    if (!card) return;
-    const prev = card.fsrsCard ? deserializeCard(card.fsrsCard) : createCard();
-    const next = reviewCard(prev, g);
-    await db.flashcards.update(card.id, {
-      fsrsCard: serializeCard(next),
-      updatedAt: Date.now(),
-    });
-    const nextIdx = idx + 1;
-    if (nextIdx >= queue.length) {
-      setQueue([]);
-    } else {
-      setIdx(nextIdx);
-      setRevealed(false);
-    }
-  }
-
-  async function addCard() {
-    if (!front.trim()) return;
-    await putFlashcard({
-      id: `fc_${Date.now()}`,
-      docId: activeDocId ?? undefined,
-      front: front.trim(),
-      back: back.trim(),
-      type: "basic",
-      tags: [],
-      createdAt: Date.now(),
-      updatedAt: Date.now(),
-    });
-    setFront("");
-    setBack("");
-  }
-
-  async function generateFromDoc() {
-    if (!activeDocId) return;
-    const assistant = new AIAssistant();
-    if (!assistant.isEnabled) {
-      alert("AI provider is not configured. Add an API key in Settings to auto-generate cards.");
-      return;
-    }
-    setGenerating(true);
+  async function generate(action: "notes" | "cards" | "quiz") {
+    setBusy(true);
+    setError(null);
     try {
-      const chunks = await session.ensureChunks();
-      const result = await assistant.generateJSON<{ cards: { front: string; back: string }[] }>(
-        "Create 8 concise study flashcards (question/answer) from these excerpts. Respond as JSON: {\"cards\":[{\"front\":\"...\",\"back\":\"...\"}]}.",
-        chunks,
-      );
-      const items = result.cards ?? [];
-      for (const it of items) {
-        await putFlashcard({
-          id: `fc_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
-          docId: activeDocId,
-          front: it.front,
-          back: it.back,
-          type: "basic",
-          tags: [],
-          createdAt: Date.now(),
-          updatedAt: Date.now(),
+      if (action === "notes") {
+        const content = await assistant.generateNotes(chunks);
+        const now = Date.now();
+        await putNote({
+          id: `note_${crypto.randomUUID()}`,
+          documentId: doc?.id,
+          title: `Study notes · ${doc?.title ?? "Local"}`,
+          content,
+          type: "ai",
+          tags: ["study", "grounded"],
+          createdAt: now,
+          updatedAt: now,
         });
+        notify("Grounded study notes saved", "success");
+      } else if (action === "cards") {
+        const generated = await assistant.generateFlashcards(chunks, 8);
+        const now = Date.now();
+        for (const card of generated) {
+          await putFlashcard({
+            id: `fc_${crypto.randomUUID()}`,
+            documentId: doc?.id,
+            front: card.front,
+            back: card.back,
+            sourceReference: card.sourceReference,
+            type: card.type === "cloze" ? "cloze" : "basic",
+            metadata: { generator: assistant.mode, grounded: true },
+            card: newCard(),
+            createdAt: now,
+            updatedAt: now,
+          });
+        }
+        notify(`${generated.length} grounded flashcards saved`, "success");
+      } else {
+        const generated = await assistant.generateQuiz(chunks, 5);
+        const quiz: Quiz = {
+          id: `quiz_${crypto.randomUUID()}`,
+          documentId: doc?.id,
+          title: generated.title,
+          questions: generated.questions.map((question) => ({
+            ...question,
+            type: question.type === "mcq" ? "mcq" : "short-answer",
+          })),
+          settings: { count: generated.questions.length, difficulty: "medium", types: ["mcq"] },
+          createdAt: Date.now(),
+        };
+        await putQuiz(quiz);
+        notify(`“${quiz.title}” saved`, "success");
       }
-    } catch (e) {
-      alert(`Generation failed: ${(e as Error).message}`);
+    } catch (cause) {
+      setError(cause instanceof Error ? cause.message : String(cause));
     } finally {
-      setGenerating(false);
+      setBusy(false);
     }
   }
 
-  const current = queue[idx];
+  async function saveNote() {
+    if (!noteDraft?.title.trim()) return;
+    const now = Date.now();
+    await putNote({ ...noteDraft, title: noteDraft.title.trim(), updatedAt: now });
+    setNoteDraft(null);
+    notify("Note saved", "success");
+  }
+
+  async function saveCard() {
+    if (!cardDraft?.front.trim() || !cardDraft.back.trim()) return;
+    const now = Date.now();
+    await putFlashcard({
+      id: `fc_${crypto.randomUUID()}`,
+      documentId: doc?.id,
+      front: cardDraft.front.trim(),
+      back: cardDraft.back.trim(),
+      type: "basic",
+      metadata: { manual: true },
+      card: newCard(),
+      createdAt: now,
+      updatedAt: now,
+    });
+    setCardDraft(null);
+    notify("Flashcard added", "success");
+  }
+
+  async function grade(gradeValue: ReviewGrade) {
+    if (!activeReview) return;
+    if (activeReview.kind === "card") {
+      await putFlashcard(reviewFlashcard(activeReview.item, gradeValue));
+    } else {
+      await putVocabulary(reviewVocabulary(activeReview.item, gradeValue));
+    }
+    setRevealed(false);
+    setReviewIndex((value) => value + 1);
+  }
+
+  function startQuiz(quiz: Quiz) {
+    setActiveQuiz(quiz);
+    setAnswers({});
+    setAttempt(null);
+  }
+
+  async function submitQuiz() {
+    if (!activeQuiz) return;
+    const correct = activeQuiz.questions.filter(
+      (question) => (answers[question.id] ?? "").trim().toLowerCase() === question.correctAnswer.trim().toLowerCase(),
+    ).length;
+    const result: QuizAttempt = {
+      id: `attempt_${crypto.randomUUID()}`,
+      quizId: activeQuiz.id,
+      answers,
+      score: activeQuiz.questions.length ? (correct / activeQuiz.questions.length) * 100 : 0,
+      durationMs: 0,
+      topicScores: {},
+      completedAt: Date.now(),
+      createdAt: Date.now(),
+    };
+    await putQuizAttempt(result);
+    setAttempt(result);
+  }
 
   return (
-    <div className="flex flex-col h-full">
-      <header className="flex items-center justify-between px-6 py-4 border-b border-counsel-line">
+    <div className="mx-auto max-w-6xl space-y-5 p-4 md:p-6">
+      <header className="flex flex-wrap items-end justify-between gap-3">
         <div>
-          <h1 className="text-lg font-semibold flex items-center gap-2"><BrainCircuit size={18} /> Study & Spaced Repetition</h1>
-          <p className="text-xs text-counsel-muted">Powered by ts-fsrs (FSRS). {due.length} due · {cards.length} total</p>
+          <p className="text-xs font-semibold uppercase tracking-[0.2em] text-counsel-glow">Study & memory</p>
+          <h1 className="mt-1 text-2xl font-semibold md:text-3xl">Turn reading into recall</h1>
+          <p className="mt-1 text-sm" style={{ color: "var(--muted)" }}>
+            Source-grounded notes, flashcards and quizzes; FSRS scheduling runs locally.
+          </p>
         </div>
-        <div className="flex gap-2">
-          <Button variant="ghost" onClick={generateFromDoc} disabled={generating}>
-            <Sparkles size={15} /> {generating ? "Generating…" : "Generate from doc"}
-          </Button>
-          <Button variant="primary" onClick={startReview} disabled={due.length === 0}>
-            <RotateCcw size={15} /> Review due ({due.length})
-          </Button>
+        <div className="flex flex-wrap items-center gap-2">
+          <Badge tone="ember">{assistant.providerLabel}</Badge>
+          <Segmented
+            label="Study section"
+            value={tab}
+            onChange={setTab}
+            options={[
+              { value: "reviews", label: "Reviews" },
+              { value: "notes", label: "Notes" },
+              { value: "cards", label: "Cards" },
+              { value: "quiz", label: "Quizzes" },
+            ]}
+          />
         </div>
       </header>
 
-      <div className="flex-1 overflow-y-auto p-6">
-        {current ? (
-          <Card className="max-w-2xl mx-auto text-center">
-            <p className="text-xs text-counsel-muted mb-2">Card {idx + 1} of {queue.length}</p>
-            <div className="reader-prose text-xl min-h-[80px] flex items-center justify-center">{current.front}</div>
-            {revealed && (
-              <div className="mt-4 pt-4 border-t border-counsel-line text-counsel-ash">
-                {current.back || <span className="text-counsel-muted">No answer provided.</span>}
-                {current.sourceReference && <p className="text-xs text-counsel-muted mt-2">{current.sourceReference}</p>}
+      {busy && <Card><Spinner label="Generating source-grounded study material…" /></Card>}
+      {error && <Card className="text-sm text-counsel-bad" role="alert">{error}</Card>}
+
+      {tab === "reviews" && (
+        <section className="grid gap-4 lg:grid-cols-[1.4fr_1fr]">
+          <Card className="min-h-[320px]">
+            <div className="mb-4 flex items-center justify-between">
+              <h2 className="font-semibold">Due reviews</h2>
+              <Badge tone={reviewItems.length ? "ember" : "good"}>{reviewItems.length} due</Badge>
+            </div>
+            {!activeReview ? (
+              <EmptyState icon="✅" title="All caught up" hint="Generate flashcards or save vocabulary words to build a review queue." action={<Button onClick={() => setTab("cards")}>Open flashcards</Button>} />
+            ) : (
+              <div className="space-y-5">
+                <div className="text-xs" style={{ color: "var(--muted)" }}>
+                  {activeReview.kind === "card" ? "Flashcard" : "Vocabulary"} · {cardState(activeReview.item.card as never)} · {reviewIndex + 1} of {reviewItems.length}
+                </div>
+                <div className="rounded-xl border p-6 text-center" style={{ borderColor: "var(--line)", background: "var(--surface)" }}>
+                  <div className="text-lg font-semibold">
+                    {activeReview.kind === "card" ? activeReview.item.front : activeReview.item.word}
+                  </div>
+                  {revealed && (
+                    <div className="mt-4 border-t pt-4" style={{ borderColor: "var(--line)" }}>
+                      {activeReview.kind === "card" ? activeReview.item.back : activeReview.item.definition ?? activeReview.item.definitions?.join("; ") ?? "No definition saved"}
+                      {activeReview.kind === "card" && activeReview.item.sourceReference && <p className="mt-2 text-xs" style={{ color: "var(--muted)" }}>Source: {activeReview.item.sourceReference}</p>}
+                    </div>
+                  )}
+                </div>
+                {!revealed ? (
+                  <Button variant="primary" className="w-full" onClick={() => setRevealed(true)}>Show answer</Button>
+                ) : (
+                  <div className="grid grid-cols-2 gap-2 sm:grid-cols-4">
+                    {(["again", "hard", "good", "easy"] as ReviewGrade[]).map((value) => (
+                      <Button key={value} onClick={() => void grade(value)}>{value[0].toUpperCase() + value.slice(1)}</Button>
+                    ))}
+                  </div>
+                )}
               </div>
             )}
-            <div className="mt-6 flex items-center justify-center gap-2">
-              {!revealed ? (
-                <Button onClick={() => setRevealed(true)} className="btn-primary"><Check size={15} /> Show answer</Button>
+          </Card>
+          <Card className="space-y-3">
+            <h2 className="font-semibold">Memory overview</h2>
+            <StatLine label="Flashcards" value={(cards ?? []).length} />
+            <StatLine label="Vocabulary words" value={(vocabulary ?? []).length} />
+            <StatLine label="Due now" value={reviewItems.length} />
+            <p className="text-xs" style={{ color: "var(--muted)" }}>
+              Scheduling uses ts-fsrs 4.5.2 with fuzzing enabled. Review state stays in IndexedDB and works offline.
+            </p>
+            <Button onClick={() => setView("dictionary")}>Open dictionary</Button>
+          </Card>
+        </section>
+      )}
+
+      {tab === "notes" && (
+        <section className="space-y-3">
+          <div className="flex flex-wrap gap-2">
+            <Button variant="primary" onClick={() => setNoteDraft({ id: `note_${crypto.randomUUID()}`, documentId: doc?.id, title: "", content: "", type: "manual", tags: [], createdAt: Date.now(), updatedAt: Date.now() })}><Plus size={15} /> New note</Button>
+            <Button onClick={() => void generate("notes")} disabled={busy}><Sparkles size={15} /> Generate grounded notes</Button>
+          </div>
+          {(notes ?? []).length === 0 ? <Card><EmptyState icon="📝" title="No notes for this document" hint="Create a note manually or generate exact-source study notes." /></Card> : (
+            <div className="grid gap-3 md:grid-cols-2">
+              {(notes ?? []).map((note) => (
+                <Card key={note.id} className="space-y-2">
+                  <div className="flex items-start justify-between gap-2">
+                    <h3 className="font-semibold">{note.title}</h3>
+                    <Badge>{note.type}</Badge>
+                  </div>
+                  <p className="line-clamp-5 whitespace-pre-wrap text-sm" style={{ color: "var(--muted)" }}>{note.content}</p>
+                  <div className="flex flex-wrap gap-2">
+                    {note.tags.map((tag) => <Badge key={tag}>{tag}</Badge>)}
+                    {note.sourceQuote && <span className="text-xs" style={{ color: "var(--muted)" }}>“{note.sourceQuote.slice(0, 80)}…”</span>}
+                  </div>
+                  <div className="flex gap-2">
+                    <Button className="px-2 py-1 text-xs" onClick={() => setNoteDraft(note)}>Edit</Button>
+                    <Button className="px-2 py-1 text-xs" variant="danger" onClick={() => setDeleteNoteId(note.id)}>Delete</Button>
+                  </div>
+                </Card>
+              ))}
+            </div>
+          )}
+        </section>
+      )}
+
+      {tab === "cards" && (
+        <section className="space-y-3">
+          <div className="flex flex-wrap gap-2">
+            <Button variant="primary" onClick={() => setCardDraft({ front: "", back: "" })}><Plus size={15} /> New card</Button>
+            <Button onClick={() => void generate("cards")} disabled={busy}><Sparkles size={15} /> Generate from document</Button>
+          </div>
+          {(cards ?? []).length === 0 ? <Card><EmptyState icon="🧠" title="No flashcards yet" hint="Add a card manually or generate cloze cards from exact document sentences." /></Card> : (
+            <div className="grid gap-3 md:grid-cols-2">
+              {(cards ?? []).map((card) => (
+                <Card key={card.id} className="space-y-2">
+                  <div className="flex justify-between"><Badge tone="ember">{cardState(card.card as never)}</Badge><span className="text-xs" style={{ color: "var(--muted)" }}>{card.type}</span></div>
+                  <div className="font-medium">{card.front}</div>
+                  <details><summary className="cursor-pointer text-sm text-counsel-glow">Reveal answer</summary><p className="mt-2 text-sm">{card.back}</p></details>
+                  {card.sourceReference && <p className="text-xs" style={{ color: "var(--muted)" }}>Source: {card.sourceReference}</p>}
+                </Card>
+              ))}
+            </div>
+          )}
+        </section>
+      )}
+
+      {tab === "quiz" && (
+        <section className="space-y-3">
+          <div className="flex flex-wrap gap-2">
+            <Button variant="primary" onClick={() => void generate("quiz")} disabled={busy}><Sparkles size={15} /> Generate grounded quiz</Button>
+          </div>
+          {(quizzes ?? []).length === 0 ? <Card><EmptyState icon="✅" title="No quizzes yet" hint="Generate questions from exact document passages; every answer includes a source snippet." /></Card> : (
+            <div className="grid gap-3 md:grid-cols-2">
+              {(quizzes ?? []).map((quiz) => (
+                <Card key={quiz.id} className="space-y-2">
+                  <div className="flex items-start justify-between gap-2"><h3 className="font-semibold">{quiz.title}</h3><Badge>{quiz.questions.length} questions</Badge></div>
+                  <p className="text-xs" style={{ color: "var(--muted)" }}>Created {new Date(quiz.createdAt).toLocaleDateString()}</p>
+                  <Button className="text-xs" onClick={() => startQuiz(quiz)}><ListChecks size={14} /> Start quiz</Button>
+                </Card>
+              ))}
+            </div>
+          )}
+        </section>
+      )}
+
+      <Modal open={noteDraft !== null} title={noteDraft?.title ? "Edit note" : "New note"} onClose={() => setNoteDraft(null)} width="md"
+        footer={<><Button onClick={() => setNoteDraft(null)}>Cancel</Button><Button variant="primary" onClick={() => void saveNote()}>Save note</Button></>}>
+        <div className="space-y-3">
+          <label className="block space-y-1"><span className="label">Title</span><input className="input" value={noteDraft?.title ?? ""} onChange={(event) => setNoteDraft((draft) => draft ? { ...draft, title: event.target.value } : draft)} /></label>
+          <label className="block space-y-1"><span className="label">Content</span><textarea className="input min-h-48" value={noteDraft?.content ?? ""} onChange={(event) => setNoteDraft((draft) => draft ? { ...draft, content: event.target.value } : draft)} /></label>
+          <label className="block space-y-1"><span className="label">Tags (comma separated)</span><input className="input" value={noteDraft?.tags.join(", ") ?? ""} onChange={(event) => setNoteDraft((draft) => draft ? { ...draft, tags: event.target.value.split(",").map((tag) => tag.trim()).filter(Boolean) } : draft)} /></label>
+        </div>
+      </Modal>
+
+      <Modal open={cardDraft !== null} title="New flashcard" onClose={() => setCardDraft(null)} width="sm"
+        footer={<><Button onClick={() => setCardDraft(null)}>Cancel</Button><Button variant="primary" onClick={() => void saveCard()}>Save card</Button></>}>
+        <div className="space-y-3">
+          <label className="block space-y-1"><span className="label">Front</span><textarea className="input" value={cardDraft?.front ?? ""} onChange={(event) => setCardDraft((draft) => draft ? { ...draft, front: event.target.value } : draft)} /></label>
+          <label className="block space-y-1"><span className="label">Back</span><textarea className="input" value={cardDraft?.back ?? ""} onChange={(event) => setCardDraft((draft) => draft ? { ...draft, back: event.target.value } : draft)} /></label>
+        </div>
+      </Modal>
+
+      <Modal open={activeQuiz !== null} title={activeQuiz?.title ?? "Quiz"} description="Answer all questions, then submit to see grounded explanations." onClose={() => setActiveQuiz(null)} width="lg"
+        footer={<><Button onClick={() => setActiveQuiz(null)}>Close</Button>{!attempt && <Button variant="primary" onClick={() => void submitQuiz()}><Check size={15} /> Submit</Button>}</>}>
+        <div className="space-y-5">
+          {activeQuiz?.questions.map((question, index) => (
+            <div key={question.id} className="space-y-2">
+              <div className="font-medium">{index + 1}. {question.prompt}</div>
+              {question.options?.length ? (
+                <div className="grid gap-1 sm:grid-cols-2">
+                  {question.options.map((option) => (
+                    <label key={option} className="flex items-center gap-2 rounded-lg p-2 text-sm" style={{ background: "var(--surface-2)" }}>
+                      <input type="radio" name={question.id} value={option} checked={answers[question.id] === option} onChange={(event) => setAnswers((current) => ({ ...current, [question.id]: event.target.value }))} />
+                      {option}
+                    </label>
+                  ))}
+                </div>
               ) : (
-                GRADES.map((g) => (
-                  <button key={g.grade} className={`btn ${g.cls}`} onClick={() => grade(g.grade)}>
-                    {g.label}
-                  </button>
-                ))
+                <input className="input" value={answers[question.id] ?? ""} onChange={(event) => setAnswers((current) => ({ ...current, [question.id]: event.target.value }))} placeholder="Your answer" />
+              )}
+              {attempt && (
+                <p className={`text-xs ${answers[question.id] === question.correctAnswer ? "text-counsel-good" : "text-counsel-bad"}`}>
+                  Correct: {question.correctAnswer}. {question.explanation} <em>{question.sourceReference}</em>
+                </p>
               )}
             </div>
-          </Card>
-        ) : (
-          <div className="max-w-2xl mx-auto space-y-6">
-            <EmptyState icon={<BrainCircuit size={40} className="text-counsel-muted" />} title="No cards due right now" hint="Add a card or generate from the open document." />
-            <Card>
-              <h3 className="font-semibold mb-3 flex items-center gap-2"><Plus size={16} /> Add a flashcard</h3>
-              <div className="space-y-3">
-                <Field label="Front (question / term)">
-                  <textarea className="input min-h-[60px]" value={front} onChange={(e) => setFront(e.target.value)} />
-                </Field>
-                <Field label="Back (answer / definition)">
-                  <textarea className="input min-h-[60px]" value={back} onChange={(e) => setBack(e.target.value)} />
-                </Field>
-                <Button variant="primary" onClick={addCard}><Plus size={15} /> Add</Button>
-              </div>
-            </Card>
+          ))}
+          {attempt && <Card><div className="text-lg font-semibold">Score: {Math.round(attempt.score ?? 0)}%</div><p className="text-xs" style={{ color: "var(--muted)" }}>Attempt saved locally.</p></Card>}
+        </div>
+      </Modal>
 
-            {cards.length > 0 && (
-              <div className="space-y-2">
-                <h3 className="text-sm font-semibold text-counsel-ash">All cards</h3>
-                {cards.map((c) => {
-                  const dueIn = c.fsrsCard ? daysUntilDue(deserializeCard(c.fsrsCard)) : 0;
-                  return (
-                    <Card key={c.id} className="flex items-center justify-between">
-                      <div className="min-w-0">
-                        <div className="truncate">{c.front}</div>
-                        <div className="text-xs text-counsel-muted">{dueIn <= 0 ? "due" : `due in ${dueIn}d`}</div>
-                      </div>
-                      <button className="text-counsel-muted hover:text-counsel-bad" onClick={() => db.flashcards.delete(c.id)}>✕</button>
-                    </Card>
-                  );
-                })}
-              </div>
-            )}
-          </div>
-        )}
-      </div>
+      <ConfirmDialog open={Boolean(deleteNoteId)} title="Delete note?" message="The note is soft-deleted locally and removed from this list." confirmLabel="Delete" danger onCancel={() => setDeleteNoteId(null)} onConfirm={() => { if (deleteNoteId) void deleteNote(deleteNoteId); setDeleteNoteId(null); }} />
     </div>
   );
+}
+
+function StatLine({ label, value }: { label: string; value: number }) {
+  return <div className="flex items-center justify-between border-b py-2 text-sm" style={{ borderColor: "var(--line)" }}><span style={{ color: "var(--muted)" }}>{label}</span><span className="font-semibold">{value}</span></div>;
 }

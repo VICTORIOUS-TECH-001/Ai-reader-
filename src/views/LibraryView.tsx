@@ -1,236 +1,176 @@
-import { useMemo, useRef, useState } from "react";
+import { useMemo, useState } from "react";
 import { useLiveQuery } from "dexie-react-hooks";
+import { BookOpen, Download, FileText, Headphones, RotateCcw, Search, Trash2 } from "lucide-react";
+import { Badge, Button, Card, ConfirmDialog, EmptyState, ProgressBar } from "@/components/ui";
+import { ImportButton } from "@/components/ImportButton";
+import { exportAnnotations, exportDocumentText } from "@/lib/audio/export";
 import {
-  Upload,
-  Search,
-  Star,
-  Trash2,
-  FileText,
-  BookOpen,
-  AlertTriangle,
-} from "lucide-react";
-import { db } from "@/lib/db/schema";
-import { deleteDocument, listCollections, putCollection } from "@/lib/db/localStore";
-import { importFile } from "@/lib/importDoc";
-import { queryLibrary, type LibraryFilter, type LibrarySort } from "@/lib/readera/features";
+  listDocuments,
+  permanentlyDeleteDocument,
+  restoreDocument,
+  softDeleteDocument,
+} from "@/lib/db/localStore";
+import { formatBytes, formatRelative, percentage } from "@/lib/format";
 import { useApp } from "@/store/appStore";
-import { formatBytes, timeAgo } from "@/lib/format";
-import { Button, ProgressBar, Spinner } from "@/components/ui";
 import type { StoredDocument } from "@/types";
 
-const FILTERS: { key: LibraryFilter; label: string }[] = [
-  { key: "all", label: "All" },
-  { key: "reading", label: "Reading" },
-  { key: "unread", label: "Unread" },
-  { key: "finished", label: "Finished" },
-  { key: "favourites", label: "Favourites" },
-];
+type SortKey = "recent" | "title" | "size" | "progress";
 
 export function LibraryView() {
-  const [filter, setFilter] = useState<LibraryFilter>("all");
-  const [sort, setSort] = useState<LibrarySort>("added");
-  const [search, setSearch] = useState("");
-  const [busy, setBusy] = useState(false);
-  const [error, setError] = useState<string | null>(null);
-  const [note, setNote] = useState<string | null>(null);
-  const fileRef = useRef<HTMLInputElement>(null);
-  const openDocument = useApp((s) => s.openDocument);
+  const docs = useLiveQuery(() => listDocuments(true), [], []);
+  const [sort, setSort] = useState<SortKey>("recent");
+  const [confirmId, setConfirmId] = useState<string | null>(null);
+  const query = useApp((state) => state.searchQuery);
+  const setQuery = useApp((state) => state.setSearchQuery);
+  const openDocument = useApp((state) => state.openDocument);
+  const setView = useApp((state) => state.setView);
+  const notify = useApp((state) => state.notify);
+  const readAloud = useApp((state) => state.readAloud);
 
-  const docs = useLiveQuery(() => db.documents.toArray(), [], [] as StoredDocument[]);
-  const collections = useLiveQuery(() => listCollections(), [], [] as any[]);
+  const active = useMemo(() => (docs ?? []).filter((doc) => !doc.deletedAt), [docs]);
+  const trashed = useMemo(() => (docs ?? []).filter((doc) => doc.deletedAt), [docs]);
+  const visible = useMemo(() => {
+    const needle = query.trim().toLowerCase();
+    const filtered = active.filter(
+      (doc) =>
+        !needle ||
+        doc.title.toLowerCase().includes(needle) ||
+        (doc.metadata.author as string | undefined)?.toLowerCase().includes(needle) ||
+        doc.format.includes(needle),
+    );
+    return [...filtered].sort((a, b) => {
+      if (sort === "title") return a.title.localeCompare(b.title);
+      if (sort === "size") return b.size - a.size;
+      if (sort === "progress") return b.progress.percentage - a.progress.percentage;
+      return (b.lastOpenedAt ?? b.createdAt) - (a.lastOpenedAt ?? a.createdAt);
+    });
+  }, [active, query, sort]);
 
-  const visible = useMemo(
-    () => queryLibrary(docs, { filter, sort, search }).filter((d) => d.status !== "error" || true),
-    [docs, filter, sort, search],
-  );
-
-  async function onFiles(files: FileList | null) {
-    if (!files || files.length === 0) return;
-    setBusy(true);
-    setError(null);
-    setNote(null);
-    let imported = 0;
-    let dupes = 0;
-    for (const file of Array.from(files)) {
-      try {
-        const res = await importFile(file);
-        if (res.duplicate) dupes++;
-        else imported++;
-      } catch (e) {
-        setError((prev) => `${prev ? prev + "\n" : ""}${(e as Error).message}`);
-      }
-    }
-    setNote(`Imported ${imported} document(s)${dupes ? `, ${dupes} duplicate(s) skipped` : ""}.`);
-    setBusy(false);
+  async function remove(doc: StoredDocument) {
+    await softDeleteDocument(doc.id);
+    notify(`“${doc.title}” moved to trash.`, "info", {
+      label: "Undo",
+      onClick: () => void restoreDocument(doc.id).then(() => notify("Document restored", "success")),
+    });
   }
 
   return (
-    <div className="flex flex-col h-full">
-      <header className="flex items-center justify-between gap-4 px-6 py-4 border-b border-counsel-line">
+    <div className="mx-auto max-w-7xl space-y-6 p-4 md:p-6">
+      <header className="flex flex-col justify-between gap-3 sm:flex-row sm:items-end">
         <div>
-          <h1 className="text-lg font-semibold">Library</h1>
-          <p className="text-xs text-counsel-muted">Your documents stay on this device.</p>
+          <p className="text-xs font-semibold uppercase tracking-[0.2em] text-counsel-glow">Local library</p>
+          <h1 className="mt-1 text-2xl font-semibold md:text-3xl">Your documents</h1>
+          <p className="mt-1 text-sm" style={{ color: "var(--muted)" }}>
+            Files stay on this device. Binary sources are stored in IndexedDB, never localStorage or Neon.
+          </p>
         </div>
-        <div className="flex items-center gap-2">
-          <div className="relative">
-            <Search size={14} className="absolute left-2.5 top-2.5 text-counsel-muted" />
-            <input
-              className="input pl-8 w-56"
-              placeholder="Search title or author"
-              value={search}
-              onChange={(e) => setSearch(e.target.value)}
-            />
-          </div>
-          <Button variant="primary" onClick={() => fileRef.current?.click()}>
-            <Upload size={16} /> Import
-          </Button>
-          <input
-            ref={fileRef}
-            type="file"
-            multiple
-            accept=".pdf,.txt,.md"
-            className="hidden"
-            onChange={(e) => onFiles(e.target.files)}
-          />
-        </div>
+        <ImportButton onImported={() => setView("library")} />
       </header>
 
-      <div className="flex gap-4 flex-1 min-h-0">
-        {/* Filters / collections */}
-        <div className="w-56 shrink-0 border-r border-counsel-line p-4 space-y-4 overflow-y-auto">
-          <div className="space-y-1">
-            <div className="label mb-1">Filter</div>
-            {FILTERS.map((f) => (
-              <div
-                key={f.key}
-                className={`nav-item ${filter === f.key ? "active" : ""}`}
-                onClick={() => setFilter(f.key)}
-              >
-                {f.label}
-              </div>
-            ))}
-          </div>
-          <div className="space-y-1">
-            <div className="label mb-1">Sort</div>
-            <select className="input" value={sort} onChange={(e) => setSort(e.target.value as LibrarySort)}>
-              <option value="added">Date added</option>
-              <option value="opened">Last opened</option>
-              <option value="title">Title</option>
-              <option value="author">Author</option>
-              <option value="progress">Progress</option>
-            </select>
-          </div>
-          <div className="space-y-1">
-            <div className="label mb-1">Collections</div>
-            {collections.length === 0 && <p className="text-xs text-counsel-muted">No collections yet.</p>}
-            {collections.map((c: any) => (
-              <div key={c.id} className="nav-item" style={{ borderLeft: `3px solid ${c.color}` }}>
-                {c.name}
-              </div>
-            ))}
-            <Button
-              variant="ghost"
-              className="w-full justify-start text-xs"
-              onClick={async () => {
-                const name = prompt("New collection name");
-                if (name) await putCollection({ id: `col_${Date.now()}`, name, color: "#ff6a1a", createdAt: Date.now() });
-              }}
-            >
-              + New collection
-            </Button>
-          </div>
-        </div>
-
-        {/* Document grid */}
-        <div className="flex-1 overflow-y-auto p-6">
-          {busy && <Spinner label="Importing…" />}
-          {error && (
-            <div className="mb-4 panel p-3 text-counsel-bad text-sm flex gap-2 items-start">
-              <AlertTriangle size={16} className="mt-0.5" />
-              <pre className="whitespace-pre-wrap">{error}</pre>
-            </div>
-          )}
-          {note && !busy && <div className="mb-4 chip border-counsel-good/40 text-counsel-good">{note}</div>}
-
-          {visible.length === 0 && !busy && (
-            <div className="flex flex-col items-center justify-center h-full text-center gap-3">
-              <BookOpen size={40} className="text-counsel-muted" />
-              <p className="text-counsel-muted">No documents. Import a PDF, TXT or Markdown file to begin.</p>
-              <Button variant="primary" onClick={() => fileRef.current?.click()}>
-                <Upload size={16} /> Import
-              </Button>
-            </div>
-          )}
-
-          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4">
-            {visible.map((d) => (
-              <DocCard
-                key={d.id}
-                doc={d}
-                onOpen={() => openDocument(d.id)}
-                onDelete={async () => {
-                  if (confirm(`Delete "${d.title}"? This removes the file and its notes.`)) await deleteDocument(d.id);
-                }}
-              />
-            ))}
-          </div>
-        </div>
+      <div className="flex flex-col gap-2 sm:flex-row sm:items-center">
+        <label className="relative flex-1">
+          <span className="sr-only">Search library</span>
+          <Search size={16} className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 opacity-60" />
+          <input
+            className="input pl-9"
+            value={query}
+            onChange={(event) => setQuery(event.target.value)}
+            placeholder="Search title, author or format"
+          />
+        </label>
+        <label className="flex items-center gap-2 text-sm" style={{ color: "var(--muted)" }}>
+          Sort
+          <select className="input w-40" value={sort} onChange={(event) => setSort(event.target.value as SortKey)}>
+            <option value="recent">Recently opened</option>
+            <option value="title">Title</option>
+            <option value="size">Largest first</option>
+            <option value="progress">Reading progress</option>
+          </select>
+        </label>
       </div>
-    </div>
-  );
-}
 
-function DocCard({ doc, onOpen, onDelete }: { doc: StoredDocument; onOpen: () => void; onDelete: () => void }) {
-  const [fav, setFav] = useState(doc.favourite);
-  return (
-    <div className="card p-4 hover:border-counsel-ember/50 transition group">
-      <div className="flex items-start justify-between">
-        <div className="flex items-center gap-2 min-w-0">
-          <FileText size={18} className="text-counsel-ember shrink-0" />
-          <h3 className="font-medium truncate" title={doc.title}>
-            {doc.title}
-          </h3>
-        </div>
-        <button
-          className="text-counsel-muted hover:text-counsel-glow"
-          onClick={() => {
-            setFav(!fav);
-            void db.documents.update(doc.id, { favourite: !fav });
-          }}
-          aria-label="Toggle favourite"
-        >
-          <Star size={16} fill={fav ? "#ff6a1a" : "none"} />
-        </button>
-      </div>
-      <div className="text-xs text-counsel-muted mt-1 flex gap-2 flex-wrap">
-        <span className="uppercase">{doc.format}</span>
-        <span>·</span>
-        <span>{formatBytes(doc.size)}</span>
-        {doc.totalPages ? (
-          <>
-            <span>·</span>
-            <span>{doc.totalPages} pp</span>
-          </>
-        ) : null}
-        <span>·</span>
-        <span>{timeAgo(doc.addedAt)}</span>
-      </div>
-      {doc.status === "error" ? (
-        <p className="text-xs text-counsel-bad mt-2">Failed to parse this file.</p>
+      {visible.length === 0 ? (
+        <Card>
+          <EmptyState
+            icon="🔥"
+            title={query ? "No matching documents" : "Your library is empty"}
+            hint="Import PDF, EPUB, TXT, Markdown or DOCX. Everything works without an account or AI key."
+            action={<ImportButton label="Choose files" />}
+          />
+        </Card>
       ) : (
-        <div className="mt-3">
-          <ProgressBar value={doc.readingProgressPct} />
-          <div className="text-[11px] text-counsel-muted mt-1">{doc.readingProgressPct}% read</div>
+        <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-3">
+          {visible.map((doc) => (
+            <Card key={doc.id} className="flex min-h-[230px] flex-col gap-3 transition hover:border-[var(--accent)]">
+              <button className="flex flex-1 gap-3 text-left" onClick={() => void openDocument(doc.id)}>
+                <div className="flex h-14 w-11 shrink-0 items-center justify-center rounded bg-[var(--surface-3)] text-counsel-glow">
+                  {doc.cover ? <img src={doc.cover} alt="" className="h-full w-full rounded object-cover" /> : <FileText />}
+                </div>
+                <div className="min-w-0 flex-1">
+                  <div className="flex items-start justify-between gap-2">
+                    <h2 className="line-clamp-2 font-semibold">{doc.title}</h2>
+                    <Badge tone="ember">{doc.format.toUpperCase()}</Badge>
+                  </div>
+                  <p className="mt-1 truncate text-xs" style={{ color: "var(--muted)" }}>
+                    {(doc.metadata.author as string) || doc.sourceName}
+                  </p>
+                  <p className="mt-2 text-xs" style={{ color: "var(--muted)" }}>
+                    {formatBytes(doc.size)} · opened {formatRelative(doc.lastOpenedAt ?? doc.createdAt)}
+                  </p>
+                </div>
+              </button>
+              <div className="space-y-2">
+                <div className="flex items-center justify-between text-xs" style={{ color: "var(--muted)" }}>
+                  <span>{percentage(doc.progress.percentage)} read</span>
+                  <span>{doc.metadata.pageCount ?? doc.pageText?.length ?? 1} pages</span>
+                </div>
+                <ProgressBar value={doc.progress.percentage} label={`${doc.title} reading progress`} />
+              </div>
+              <div className="flex flex-wrap gap-1.5">
+                <Button className="px-2 py-1 text-xs" onClick={() => void openDocument(doc.id)}><BookOpen size={14} /> Read</Button>
+                <Button className="px-2 py-1 text-xs" onClick={() => void readAloud(doc)}><Headphones size={14} /> Listen</Button>
+                <Button className="px-2 py-1 text-xs" variant="ghost" aria-label={`Export ${doc.title} text`} onClick={() => void exportDocumentText(doc)}><Download size={14} /></Button>
+                <Button className="px-2 py-1 text-xs" variant="ghost" aria-label={`Export ${doc.title} notes`} onClick={() => void exportAnnotations(doc)}><FileText size={14} /></Button>
+                <Button className="ml-auto px-2 py-1 text-xs" variant="ghost" aria-label={`Move ${doc.title} to trash`} onClick={() => void remove(doc)}><Trash2 size={14} /></Button>
+              </div>
+            </Card>
+          ))}
         </div>
       )}
-      <div className="flex items-center justify-between mt-3">
-        <Button className="text-xs" onClick={onOpen}>
-          <BookOpen size={14} /> Open
-        </Button>
-        <button className="text-counsel-muted hover:text-counsel-bad" onClick={onDelete} aria-label="Delete">
-          <Trash2 size={15} />
-        </button>
-      </div>
+
+      {trashed.length > 0 && (
+        <section className="space-y-2">
+          <h2 className="text-lg font-semibold">Trash</h2>
+          <p className="text-sm" style={{ color: "var(--muted)" }}>Deleted items remain local until permanently removed.</p>
+          <div className="grid gap-2 md:grid-cols-2">
+            {trashed.map((doc) => (
+              <Card key={doc.id} className="flex items-center justify-between gap-2 py-3">
+                <div className="min-w-0">
+                  <div className="truncate font-medium">{doc.title}</div>
+                  <div className="text-xs" style={{ color: "var(--muted)" }}>Deleted {formatRelative(doc.deletedAt!)}</div>
+                </div>
+                <div className="flex gap-1">
+                  <Button className="px-2 py-1 text-xs" onClick={() => void restoreDocument(doc.id)}><RotateCcw size={14} /> Restore</Button>
+                  <Button className="px-2 py-1 text-xs" variant="danger" onClick={() => setConfirmId(doc.id)}>Delete forever</Button>
+                </div>
+              </Card>
+            ))}
+          </div>
+        </section>
+      )}
+
+      <ConfirmDialog
+        open={Boolean(confirmId)}
+        title="Permanently delete?"
+        message="This removes the local source file, annotations, notes, flashcards and audio chunks for this document. This cannot be undone."
+        confirmLabel="Delete forever"
+        danger
+        onCancel={() => setConfirmId(null)}
+        onConfirm={() => {
+          if (confirmId) void permanentlyDeleteDocument(confirmId).then(() => notify("Permanently deleted", "success"));
+          setConfirmId(null);
+        }}
+      />
     </div>
   );
 }

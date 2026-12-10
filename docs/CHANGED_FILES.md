@@ -1,0 +1,102 @@
+# Changed files
+
+Working branch: `arena/92d6f6c1-ai-reader`. Base commit: `245a8ba06a61cd080b8be63b48e842b28590be8a`. Imported baseline commit: `24f889c`.
+
+This list is generated from `git status --short --untracked-files=all` before the implementation commit. After committing, the authoritative diff is `git diff --name-status 245a8ba..HEAD`.
+
+```text
+ D src/lib/__tests__/core.test.ts
+ M .env.example
+ M .gitignore
+ M README.md
+ M THIRD_PARTY_NOTICES.md
+ M index.html
+ M package-lock.json
+ M package.json
+ M src/App.tsx
+ M src/components/Logo.tsx
+ M src/components/ui.tsx
+ M src/lib/ai/manager.ts
+ M src/lib/ai/providers.ts
+ M src/lib/ai/types.ts
+ M src/lib/audio/export.ts
+ M src/lib/audio/sync.ts
+ M src/lib/audio/wav.ts
+ M src/lib/audio/zip.ts
+ M src/lib/db/localStore.ts
+ M src/lib/db/neonSync.ts
+ M src/lib/db/schema.ts
+ M src/lib/dict.ts
+ M src/lib/docSession.ts
+ M src/lib/format.ts
+ M src/lib/importDoc.ts
+ M src/lib/pdf/pdfEngine.ts
+ M src/lib/readera/features.ts
+ M src/lib/srs/fsrs.ts
+ M src/lib/text/chunker.ts
+ M src/lib/text/tokenizer.ts
+ M src/lib/tts/engine.ts
+ M src/lib/tts/getProvider.ts
+ M src/lib/tts/kokoro.ts
+ M src/lib/tts/speechSynthesis.ts
+ M src/lib/tts/types.ts
+ M src/main.tsx
+ M src/store/appStore.ts
+ M src/styles/index.css
+ M src/types.ts
+ M src/views/AIView.tsx
+ M src/views/LibraryView.tsx
+ M src/views/ListenView.tsx
+ M src/views/ReaderView.tsx
+ M src/views/SettingsView.tsx
+ M src/views/StudyView.tsx
+ M src/vite-env.d.ts
+ M tailwind.config.js
+ M tsconfig.json
+ M vite.config.ts
+ M vitest.config.ts
+?? .github/workflows/ci.yml
+?? db/migrations/0001_init.sql
+?? docs/API_COMPATIBILITY.md
+?? docs/ARCHITECTURE.md
+?? docs/CHANGED_FILES.md
+?? docs/DATA_FLOW.md
+?? docs/DEPENDENCY_AUDIT.md
+?? docs/FEATURE_INVENTORY.md
+?? docs/KNOWN_LIMITATIONS.md
+?? docs/MIGRATION_PLAN.md
+?? docs/REVIEW_IMPLEMENTATION.md
+?? docs/RISK_LIST.md
+?? docs/SETUP_DEPLOYMENT.md
+?? docs/VERIFICATION.md
+?? eslint.config.js
+?? public/_headers
+?? public/brand/apple-touch-icon.png
+?? public/brand/dark-ai-background.jpg
+?? public/brand/dark-ai-source.png
+?? public/brand/fire-counsel-192.png
+?? public/brand/fire-counsel-512.png
+?? public/brand/fire-counsel-flame.png
+?? public/brand/fire-counsel-logo.png
+?? public/manifest.webmanifest
+?? public/sw.js
+?? scripts/db-init.mjs
+?? src/components/ImportButton.tsx
+?? src/lib/__tests__/core.test.tsx
+?? src/lib/ai/config.ts
+?? src/lib/ai/local.ts
+?? src/lib/ai/serverProvider.ts
+?? src/lib/hash.ts
+?? src/views/DashboardView.tsx
+?? src/views/DictionaryView.tsx
+?? src/views/NotesView.tsx
+?? src/views/ResearchView.tsx
+?? src/views/SpeedView.tsx
+?? tsconfig.worker.json
+?? vitest.setup.ts
+?? worker/.dev.vars.example
+?? worker/index.ts
+?? wrangler.toml
+```
+
+Ignored build/install artifacts: `dist/`, `node_modules/`, `.wrangler/`, local env files.
