@@ -1,0 +1,6 @@
+{
+  "name": "Fire Counsel",
+  "description": "Local-first AI document reader with PDF/EPUB/DOCX/TXT/MD reading, annotations, resumable TTS narration, RSVP speed reader, FSRS flashcards, quizzes, dictionary, research desk, and grounded AI.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
